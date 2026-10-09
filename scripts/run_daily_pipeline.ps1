@@ -8,8 +8,8 @@
 #   2.5) dart_events/collect.py --recent — DART 최근 2년 재무·공시 + 바스켓 PER/PBR 상태(인덱스 카드용)
 #   2.7) reports/run.py — 텔레그램 리포트 요약 새 글 → 섹터 리포트 흐름(배경 자료, 인덱스 맨 아래)
 #   3) vm_spc/pipeline.py     — 챔피언-챌린저 Walk-Forward 재검증 → 탭 렌더링 → results/index.html 자동 갱신
-#   3.5) scenario/render_risk.py — 박스권 손절·수량 페이지(scenario_targets.json 종목, 수급 증분 갱신)
-#   3.6) scenario/screen.py — 오늘의 후보: 코스피 시총 상위 200에서 장세별 전략표에 맞는 규칙 충족 종목(목록별 상위 5)
+#   3.5) scenario/screen.py — 오늘의 후보: 코스피 시총 상위 200에서 장세별 전략표에 맞는 규칙 충족 종목(목록별 상위 5)
+#   3.6) scenario/render_risk.py — 박스권 손절·수량 페이지(scenario_targets.json 종목, 수급 증분 갱신) — 대량 복귀일 기록을 읽으므로 오늘의 후보 뒤
 #   4) results/ → 구글 드라이브 동기화 폴더로 미러링(robocopy /MIR) — 폰에서 구글 드라이브 앱으로
 #      상세 대시보드까지 열람 가능하게. index.html 의 링크는 상대경로라 results/ 폴더 구조가 통째로
 #      옆에 있어야 클릭이 된다(단, 드라이브 모바일 앱이 그 상대링크 이동을 보장하진 않는다 — 그래도
@@ -94,12 +94,14 @@ $rcD = Run-Step "DART financials + valuation"             "dart_events\collect.p
 # 리포트 요약(텔레그램 공개 채널) 새 글 → 섹터 리포트 흐름(배경 자료) — 인덱스 맨 아래 접힌 한 줄이 이 요약을 읽으므로 인덱스보다 먼저.
 $rcR = Run-Step "analyst reports (reference)"             "reports\run.py"
 $rc3 = Run-Step "vm_spc champion-challenger + index"       "vm_spc\pipeline.py"
-# 박스권 손절·수량 페이지(scenario_targets.json 종목, 수급 증분 갱신 포함) — 드라이브 동기화 전에 만들어 폰에서도 최신본
-$rcS = Run-Step "scenario risk page"                      "scenario\render_risk.py"
 # 오늘의 후보 200종목 프로그램매매 증분(승률 모형의 이탈일 프로그램 z, 9.79) — 실패해도 후보 페이지는 평균값으로 계산
 $rcG = Run-Step "program trading (screen set, daily)"     "stock_track\collect_program.py" @("--screen")
+# 섹터 ETF 일봉 증분(오늘의 후보 "섹터 동반 돌파" 칩, 9.137) — 매핑된 ETF 약 90개, 1분 안팎. 실패해도 후보 페이지는 칩만 빠짐
+$rcE = Run-Step "sector ETF bars (daily)"                 "scenario\sector_map.py" @("--bars")
 # 오늘의 후보: 코스피 시총 상위 200에서 현재 장세 전략표(scenario/screen.py PLAYBOOK)에 맞는 규칙 충족 종목
 $rcC = Run-Step "screen candidates (KOSPI 200)"          "scenario\screen.py"
+# 박스권 손절·수량 페이지(scenario_targets.json 종목, 수급 증분 갱신 포함) — 오늘의 후보가 기록한 대량 복귀일(mass_days.json, 9.152)을 읽으므로 그 뒤
+$rcS = Run-Step "scenario risk page"                      "scenario\render_risk.py"
 
 Write-Utf8Line "`nALL DONE: vm_predict=$rc1 pair_spc=$rc2 dart=$rcD reports=$rcR vm_spc=$rc3 scenario=$rcS screen=$rcC"
 
@@ -136,6 +138,8 @@ if ((Get-Date).DayOfWeek -eq [DayOfWeek]::Friday) {
     # 화면엔 안 쓰지만 수급 재검증 · 최근경향 연 1회 재판정용(9.82 · 9.99 · 9.84) — 센서 191종목 투자자별 증분 + 코스피 시장 투자자별(2015~ 다시 받음), 몇 분
     $rcI = Run-Step "investor detail (sensor set, weekly)"     "stock_track\collect_investor_detail.py"
     $rcM = Run-Step "market investor flows (KOSPI, weekly)"    "stock_track\collect_market_investor.py"
+    # 종목 → 섹터 매핑 다시 만들기(ETF 구성종목 KIS 재조회, 약 2분) — ETF 기준(총액 최대 ETF) · 섹터 기준(거래소 업종)
+    $rcX = Run-Step "sector map (ETF holdings, weekly)"        "scenario\sector_map.py" @("--refresh")
 }
 
 # 로그 30일 이상 지난 건 정리

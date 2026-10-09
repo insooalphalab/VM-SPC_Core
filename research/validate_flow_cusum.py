@@ -33,6 +33,8 @@ HORIZONS = (5, 20)
 MAIN_H = 20
 N_BOOT = 2000
 MIN_INDEP = 30
+REJ = "--rejudge" in sys.argv          # 790종목 · 2016 – 재판정(2026-10-08) — 기간 분할 판정을 더한다
+SPLIT = pd.Timestamp("2021-06-01")
 DETAIL_JUDGED = ["연기금", "투신", "사모", "금융투자", "기타법인"]      # 9.22 판정 대상
 DETAIL_REF = ["은행", "보험", "기타금융"]                             # 거래가 드물어 참고만
 
@@ -62,7 +64,8 @@ def main() -> int:
     cal = bench["KOSPI"].index
     events, base_hits = [], {H: [] for H in HORIZONS}
     corr = {}
-    for code in sorted(sensor_universe()):
+    universe = sorted(__import__("universe_all").validation_codes()) if REJ else sorted(sensor_universe())
+    for code in universe:
         bars = load_bars(LB, code)
         src = net_series(code, "--no-program" not in sys.argv, detail="--detail" in sys.argv)
         if bars is None or not src:
@@ -105,9 +108,19 @@ def main() -> int:
             ok = (lo > base[H]) if kind == "up" else (hi < base[H])
             status = ("참고(기준 충족)" if ok else "참고") if H != MAIN_H else \
                 (("Active" if len(blk) >= MIN_INDEP else "잠정 통과") if ok else "HOLD")
-            res.append({"src": src, "kind": kind, "H": H, "n": int(len(gg)), "n_indep": int(len(blk)),
-                        "hit": round(float(y.mean()), 4), "hit_ci": [round(lo, 4), round(hi, 4)], "base": round(base[H], 4),
-                        "mean_ex": round(float(gg[f"ex{H}"].mean()), 4), "status": status})
+            row = {"src": src, "kind": kind, "H": H, "n": int(len(gg)), "n_indep": int(len(blk)),
+                   "hit": round(float(y.mean()), 4), "hit_ci": [round(lo, 4), round(hi, 4)], "base": round(base[H], 4),
+                   "mean_ex": round(float(gg[f"ex{H}"].mean()), 4), "status": status}
+            if REJ:                                   # 기간 분할: 앞 · 최근 이긴 비율이 둘 다 평소 비율의 같은 쪽
+                per = {}
+                for pn, m in (("앞", gg["date"] < SPLIT), ("최근", gg["date"] >= SPLIT)):
+                    yy = (gg.loc[m, f"ex{H}"] > 0).astype(float)
+                    per[pn] = {"n": int(m.sum()), "hit": round(float(yy.mean()), 4) if m.any() else None, "mean_ex": round(float(gg.loc[m, f"ex{H}"].mean()), 4) if m.any() else None}
+                row["기간"] = per
+                side = lambda h: (h > base[H]) if kind == "up" else (h < base[H])
+                both = all(per[p]["hit"] is not None and side(per[p]["hit"]) for p in per)
+                row["status_rejudge"] = (row["status"] if both else ("HOLD(기간 엇갈림)" if row["status"] != "HOLD" else "HOLD")) if H == MAIN_H else row["status"]
+            res.append(row)
     out = {"base": {str(k): round(v, 4) for k, v in base.items()}, "results": res,
            "corr": {k: {c: round(float(np.nanmean([r[c] for r in v])), 4) for c in ("ex0", "f1", "f5", "f20")}
                     for k, v in corr.items()}}
@@ -122,6 +135,8 @@ def main() -> int:
         out["verdict"] = {"passed": [f'{r["src"]} {r["kind"]}' for r in passed], "opposite_leans": lean,
                           "clue": bool(len(passed) >= 2 or lean)}
     name = "inst_detail_validation.json" if "--detail" in sys.argv else "flow_cusum_validation.json"
+    if REJ:
+        name = name.replace(".json", "_rejudge.json")
     (results_dir() / name).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0

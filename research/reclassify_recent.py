@@ -29,8 +29,14 @@ COST = vb.COST
 RD = lambda f: pd.read_csv(results_dir() / f, parse_dates=["entry_date"])
 
 
+def cal_block(dates: pd.Series) -> np.ndarray:
+    """달력 기준 20영업일 블록. (2026-10-03 수정: 전에는 "사건이 있던 날 20개"로 묶어, 사건이 드문 검증에서 블록이 몇 개뿐이라 CI가 지나치게 좁았다 — 9.113에서 발견)"""
+    d = pd.to_datetime(dates).to_numpy().astype("datetime64[D]")
+    return np.busday_count(np.datetime64("2000-01-03"), d) // vb.BLOCK
+
+
 def level_ci(x: pd.DataFrame, rng) -> tuple[float, float, float]:
-    blk = (x.entry_date.rank(method="dense").astype(int) // vb.BLOCK).to_numpy()
+    blk = cal_block(x.entry_date)
     agg = np.array([(g.R.sum(), len(g)) for _, g in x.groupby(blk)], float)
     s = agg[rng.integers(0, len(agg), (vb.N_BOOT, len(agg)))].sum(1)
     lo, hi = np.percentile(s[:, 0] / s[:, 1], [2.5, 97.5])

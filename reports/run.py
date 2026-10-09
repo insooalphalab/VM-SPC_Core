@@ -52,6 +52,8 @@ def main() -> int:
     import sentiment                            # 여론 점수 표만 갱신(9.41 판단 보류 — 화면에는 안 씀)
     log.info("여론 점수 %d개", len(sentiment.build()[0]))
     log.info("페이지: %s", render.build())
+    import export_md                            # 사람이 읽는 날짜별 원문(Golden 텔레그램 백업 대신)
+    log.info("리서치 Markdown %d개", export_md.build())
     return rc
 
 

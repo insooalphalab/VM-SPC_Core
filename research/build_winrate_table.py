@@ -128,18 +128,18 @@ def cell(g: pd.DataFrame) -> dict:
 
 
 def breakout_rs() -> dict:
-    """RS 등급 70 이상 돌파(9.62 채택)의 장세별 승률·R — validate_trend_principles 사건표, 상승장은 9.72 50일선 청산 기준."""
+    """RS 등급 70 이상 돌파(9.62 채택)의 장세별 승률·R — validate_trend_principles 사건표, 상승장은 30일선 청산 기준(9.251 · 사용자 결정)."""
     f = results_dir() / "trend_principles_events.csv"
     if not f.exists():
         return {}
     d = pd.read_csv(f)
     d = d[d["rs"] >= 0.70]
     out = {r: {"n": int(len(g)), "win": round(float(g["win"].mean()), 3), "R": round(float(g["R"].mean()), 2), "pf": pf(g["R"])} for r, g in d.groupby("reg")}
-    ex = results_dir() / "breakout_exits_events.csv"                  # 9.72: 상승장 돌파는 50일선 청산 규칙의 승률·R
+    ex = results_dir() / "exit_ma_grid_events.csv"                    # 9.251 → 2026-10-08 사용자 결정: 상승장 돌파는 30일선 청산(120일 상한)
     if ex.exists():
         e = pd.read_csv(ex)
-        out["상승장"] = {"n": int(len(e)), "win": round(float(e["E2 50일선|win"].mean()), 3), "R": round(float(e["E2 50일선|R"].mean()), 2),
-                       "pf": pf(e["E2 50일선|R"].dropna())}
+        e = e[e["N"].astype(str) == "30(120일 상한)"]
+        out["상승장"] = {"n": int(len(e)), "win": round(float((e["net"] > 0).mean()), 3), "R": round(float(e["R"].mean()), 2), "pf": pf(e["R"].dropna())}
     return out
 
 

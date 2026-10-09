@@ -33,7 +33,7 @@ log = logging.getLogger("dart_collect")
 START_YEAR = 2015
 REPORTS = {"11013": 1, "11012": 2, "11014": 3, "11011": 4}      # 1분기·반기·3분기·사업보고서 → 분기 번호
 ACCOUNTS = {"매출액": "rev", "영업이익": "op", "당기순이익": "ni", "당기순이익(손실)": "ni", "자본총계": "equity"}
-EVENT_TYPES = {"자기주식취득": "buyback", "유상증자결정": "rights", "전환사채권발행결정": "cb"}
+EVENT_TYPES = {"자기주식취득": "buyback", "유상증자결정": "rights", "전환사채권발행결정": "cb", "신주인수권부사채권발행결정": "bw"}
 LONG_BASKET = LONG_HISTORY
 PRICE_START = date(2015, 1, 1)
 BENCH = ("069500", "229200")
@@ -80,7 +80,7 @@ def collect_financials(cc: pd.DataFrame, from_year: int = START_YEAR, merge: boo
     return _save(df, "financials.csv", keys, merge=from_year > START_YEAR if merge is None else merge)
 
 
-def collect_events(cc: pd.DataFrame, from_year: int = START_YEAR) -> pd.DataFrame:
+def collect_events(cc: pd.DataFrame, from_year: int = START_YEAR, merge: bool | None = None) -> pd.DataFrame:
     rows, today = [], datetime.now(KST).strftime("%Y%m%d")
     for n, (corp, code) in enumerate(zip(cc["corp_code"], cc["stock_code"]), 1):
         page = 1
@@ -99,7 +99,27 @@ def collect_events(cc: pd.DataFrame, from_year: int = START_YEAR) -> pd.DataFram
         if n % 50 == 0:
             log.info("공시 %d/%d 종목", n, len(cc))
     df = pd.DataFrame(rows, columns=["stock_code", "rcept_dt", "type", "report_nm", "rcept_no"])
-    return _save(df, "events.csv", ["rcept_no"], merge=from_year > START_YEAR)
+    return _save(df, "events.csv", ["rcept_no"], merge=from_year > START_YEAR if merge is None else merge)
+
+
+def collect_prelim(cc: pd.DataFrame, from_year: int = START_YEAR) -> pd.DataFrame:
+    """영업(잠정)실적 공정공시(거래소공시 I) 접수일 — 정기보고서보다 2–4주 이른 실적 발표일(9.126). 숫자는 같은 분기 재무로 대신."""
+    rows, today = [], datetime.now(KST).strftime("%Y%m%d")
+    for n, (corp, code) in enumerate(zip(cc["corp_code"], cc["stock_code"]), 1):
+        page = 1
+        while True:
+            body = get("list", corp_code=corp, bgn_de=f"{from_year}0101", end_de=today, pblntf_ty="I", page_no=str(page), page_count="100")
+            for x in body.get("list", []):
+                name = x["report_nm"]
+                if "잠정" in name and "실적" in name and "정정" not in name:
+                    rows.append({"stock_code": code, "rcept_dt": x["rcept_dt"], "report_nm": name.strip(), "rcept_no": x["rcept_no"]})
+            if page >= int(body.get("total_page") or 1):
+                break
+            page += 1
+        if n % 50 == 0:
+            log.info("잠정실적 %d/%d 종목", n, len(cc))
+    df = pd.DataFrame(rows, columns=["stock_code", "rcept_dt", "report_nm", "rcept_no"])
+    return _save(df, "prelim.csv", ["rcept_no"], merge=True)
 
 
 def collect_shares(caller: RateLimitedCaller, codes: list[str]) -> pd.DataFrame:
@@ -143,7 +163,25 @@ def main() -> int:
     ap.add_argument("--prices", action="store_true")
     ap.add_argument("--recent", action="store_true")
     ap.add_argument("--validation", action="store_true")
+    ap.add_argument("--validation-events", action="store_true", help="검증용 791종목 자본 정책 공시(2015~) — 9.125 오버행")
+    ap.add_argument("--validation-prelim", action="store_true", help="검증용 791종목 잠정실적 공시일(2015~) — 9.126")
     args = ap.parse_args()
+    if args.validation_prelim:
+        _sys.path.insert(0, str(_ROOT / "stock_track"))
+        from universe_all import validation_codes
+        t0, cc = time.time(), corp_codes()
+        cc = cc[cc["stock_code"].isin(set(validation_codes()))]
+        pr = collect_prelim(cc)
+        log.info("완료 — %.1f분, 잠정실적 %d건 · %d종목", (time.time() - t0) / 60, len(pr), pr["stock_code"].nunique())
+        return 0
+    if args.validation_events:                             # 9.125: 유상증자 · CB · BW · 자사주 공시를 검증용 종목 전체로(기존 events.csv 에 합침)
+        _sys.path.insert(0, str(_ROOT / "stock_track"))
+        from universe_all import validation_codes
+        t0, cc = time.time(), corp_codes()
+        cc = cc[cc["stock_code"].isin(set(validation_codes()))]
+        ev = collect_events(cc, START_YEAR, merge=True)
+        log.info("완료 — %.1f분, 공시 %d건 · %d종목 %s", (time.time() - t0) / 60, len(ev), ev["stock_code"].nunique(), ev["type"].value_counts().to_dict())
+        return 0
     if args.validation:                                    # 검증 표본(9.62~)용 — 전 종목이 아니라 검증용 791종목만
         _sys.path.insert(0, str(_ROOT / "stock_track"))
         from universe_all import validation_codes

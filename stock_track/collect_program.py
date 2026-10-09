@@ -2,7 +2,7 @@
 
   python stock_track/collect_program.py        # 센서 종목 191개, 2021-09~ → data/_program/{code}.csv (처음 약 50분)
   python stock_track/collect_program.py --validation [--since=20160101]  # 검증용 약 790종목(기본), 이력 확장 시 --since
-  python stock_track/collect_program.py --screen  # 오늘의 후보 모집단(코스피 시총 상위 200) 매일 증분 — 승률 모형의 이탈일 프로그램 z(9.79)
+  python stock_track/collect_program.py --screen  # 오늘의 후보 모집단(검증용 약 790종목) 매일 증분 — 승률 모형의 이탈일 프로그램 z(9.79)
   python stock_track/collect_program.py --all  # 전 종목(보통주), 최근 2년~ — 쓰지 않음(사용자 결정: 검증용 종목만)
 저장 열: date, prog_net(프로그램 순매수 대금, 원), value(거래대금, 원). 이미 받은 날짜는 건너뛰고 앞뒤만 채운다.
 """
@@ -99,7 +99,7 @@ def main() -> int:
         _sys.path.insert(0, str(_ROOT / "stock_track"))
         from universe_all import validation_codes
         codes, start = validation_codes(), since or START
-    elif "--screen" in sys.argv:                      # 오늘의 후보 모집단(코스피 시총 상위 200) — 매일 증분(승률 모형 9.79)
+    elif "--screen" in sys.argv:                      # 오늘의 후보 모집단(검증용 약 790종목) — 매일 증분(승률 모형 9.79)
         _sys.path.insert(0, str(_ROOT / "scenario"))
         from screen import universe
         codes, start = [c for c, _ in universe()], START

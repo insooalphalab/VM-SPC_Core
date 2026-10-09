@@ -128,7 +128,7 @@ def build_stock_digest() -> str | None:
 
 
 def build_screen_digest() -> str | None:
-    """오늘의 후보(scenario/screen.py) — 코스피 시총 상위 200에서 장세에 맞는 규칙 충족 종목 이름만 한 줄씩."""
+    """오늘의 후보(scenario/screen.py) — 검증용 약 790종목에서 장세에 맞는 규칙 충족 종목 이름만 한 줄씩."""
     p = results_dir() / "scenario" / "screen.json"
     if not p.exists():
         return None
@@ -139,8 +139,18 @@ def build_screen_digest() -> str | None:
         return (x.get("star") or "") + x["name"] + tag + (f" {x['win']:.0%}" if x.get("win") is not None else "")
     names = lambda xs: ", ".join(one(x) for x in xs) or "없음"
     body = "\n".join(f"{ls['label']}: {names(ls['items'])}" for ls in r.get("lists", []))
-    return (f"🔎 오늘의 후보 — 코스피 {r.get('state')} · {r.get('strategy')} (코스피 시총 상위 200)\n{body}\n"
-            "승률 높은 순 · ★ 이탈 6%↑ ☆ 3.5~6% (얕은 이탈 제외) · 규칙 충족 목록, 추천 아님")
+    ms = r.get("mass")
+    if ms:                                   # 횡보 · 하락장: 대량 복귀일(9.152)만 가짜 이탈 매수
+        head = (f"🚨 대량 복귀일 — 오늘 복귀 {ms['sectors']}개 섹터 · {ms['n']}종목" if ms["today"]
+                else f"{ms['recent'][-1][5:]} 대량 복귀일 종목만 유효 · 오늘 복귀 {ms['sectors']}/{ms['cut']}개 섹터" if ms["recent"]
+                else f"신규 매수 없음 — 오늘 복귀 {ms['sectors']}/{ms['cut']}개 섹터 · 마지막 대량 복귀일 {ms['last'] or '—'}")
+        body = head + ("\n" + body if any(ls["items"] for ls in r.get("lists", [])) else "")
+    ob = r.get("observe")
+    if ob and ob["items"]:                   # 9.207 · 9.215 — 관찰용, 매수 신호 아님
+        tag = lambda x: x["name"] + f"({x['obs_why']}" + (f" · 투매 {x['vmult']:.1f}배" if x.get("vmult") is not None else "") + ")"
+        body += "\n👀 평소 날 관찰(거래 규칙 아님): " + ", ".join(tag(x) for x in ob["items"])
+    return (f"🔎 오늘의 후보 — 코스피 {r.get('state')} · {r.get('strategy')} (검증용 {r.get('n_universe', '')}종목)\n{body}\n"
+            "가짜 이탈 손절 거리 짧은 순 · 돌파 승률 높은 순 · ★ 이탈 6%↑ ☆ 3.5–6% · 뒤 ☆ PBR 5년 하단 (얕은 이탈 제외) · 규칙 충족 목록, 추천 아님")
 
 
 def _retry(fn, tries: int = 3):

@@ -26,7 +26,8 @@ from validate_holding_factors import boot, sample_days, spreads
 from v2_config import LONG_HISTORY, results_dir
 from v2_datastore import load_bars
 
-SPLIT_P, SPLIT_I, MIN_SPREAD = pd.Timestamp("2021-06-01"), pd.Timestamp("2024-03-01"), 0.01
+REJ = "--rejudge" in sys.argv               # 2016 – 투자자 자료 재판정(2026-10-08): 외국인 · 기관도 2021-06 경계
+SPLIT_P, SPLIT_I, MIN_SPREAD = pd.Timestamp("2021-06-01"), pd.Timestamp("2021-06-01" if REJ else "2024-03-01"), 0.01
 WINS = (20, 60, 120)
 REGS = ("상승장", "횡보·전환", "하락장")
 
@@ -94,7 +95,7 @@ def main() -> int:
                 r[f"{g} 20일"] = judge(spreads(xr, col, "x20"), split, rng) if len(xr) else None
             out[f"{n}일 누적"] = r
         res[who] = out
-    (results_dir() / "holding_flows_validation.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    (results_dir() / ("holding_flows_validation_rejudge.json" if REJ else "holding_flows_validation.json")).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(res, ensure_ascii=False, indent=1))
     return 0
 

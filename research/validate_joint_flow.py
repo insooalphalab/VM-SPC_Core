@@ -44,7 +44,9 @@ def main() -> int:
     bench = {"KOSPI": load_bars(LB, "069500")["close"], "KOSDAQ": load_bars(LB, "229200")["close"]}
     cal = bench["KOSPI"].index
     events, base_parts = [], {H: [] for H in HORIZONS}
-    for code in sorted(sensor_universe()):
+    REJ = "--rejudge" in sys.argv
+    universe = sorted(__import__("universe_all").validation_codes()) if REJ else sorted(sensor_universe())
+    for code in universe:
         bars, d = load_bars(LB, code), load_detail(code)
         if bars is None or d is None or len(d) < 300:
             continue
@@ -81,13 +83,21 @@ def main() -> int:
             leans.append((y.mean() > base[H]) if kind == "buy" else (y.mean() < base[H]))
             status = ("참고(기준 충족)" if ok else "참고") if H != MAIN_H else \
                 (("Active" if len(blk) >= MIN_INDEP else "잠정 통과") if ok else "HOLD")
-            res.append({"pair": pair, "kind": kind, "H": H, "n": int(len(gg)), "n_codes": int(gg["code"].nunique()),
-                        "n_indep": int(len(blk)), "hit": round(float(y.mean()), 4), "hit_ci": [round(lo, 4), round(hi, 4)],
-                        "base": round(base[H], 4), "mean_ex": round(float(gg[f"ex{H}"].mean()), 4), "status": status})
+            row = {"pair": pair, "kind": kind, "H": H, "n": int(len(gg)), "n_codes": int(gg["code"].nunique()),
+                   "n_indep": int(len(blk)), "hit": round(float(y.mean()), 4), "hit_ci": [round(lo, 4), round(hi, 4)],
+                   "base": round(base[H], 4), "mean_ex": round(float(gg[f"ex{H}"].mean()), 4), "status": status}
+            if REJ:                                   # 기간 분할(2026-10-08 재판정)
+                split = pd.Timestamp("2021-06-01")
+                per = {pn: round(float((gg.loc[m, f"ex{H}"] > 0).mean()), 4) if m.any() else None
+                       for pn, m in (("앞", gg["date"] < split), ("최근", gg["date"] >= split))}
+                row["기간 hit"] = per
+                side = lambda h: h is not None and ((h > base[H]) if kind == "buy" else (h < base[H]))
+                row["status_rejudge"] = (status if all(side(v) for v in per.values()) else ("HOLD(기간 엇갈림)" if status != "HOLD" else "HOLD")) if H == MAIN_H else status
+            res.append(row)
         for r in res[-len(HORIZONS):]:
             r["consistent_all_H"] = bool(all(leans))
     out = {"base": {str(k): round(v, 4) for k, v in base.items()}, "results": res}
-    (results_dir() / "joint_flow_validation.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    (results_dir() / ("joint_flow_validation_rejudge.json" if REJ else "joint_flow_validation.json")).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
 

@@ -72,7 +72,7 @@ def events(code: str, reg: pd.Series, rng) -> list[dict]:
 
 def diff_ci(a: pd.DataFrame, b: pd.DataFrame, rng) -> tuple[float, float, float]:
     x = pd.concat([a.assign(g=1), b.assign(g=0)])
-    x["block"] = x.entry_date.rank(method="dense").astype(int) // vb.BLOCK
+    x["block"] = np.busday_count(np.datetime64("2000-01-03"), pd.to_datetime(x.entry_date).to_numpy().astype("datetime64[D]")) // vb.BLOCK   # 달력 20영업일(2026-10-03 수정)
     agg = np.array([(y.loc[y.g == 1, "R"].sum(), (y.g == 1).sum(), y.loc[y.g == 0, "R"].sum(), (y.g == 0).sum()) for _, y in x.groupby("block")], float)
     idx = rng.integers(0, len(agg), (vb.N_BOOT, len(agg)))
     s = agg[idx].sum(1)

@@ -28,7 +28,8 @@ from v2_config import LONG_HISTORY, results_dir
 from v2_datastore import load_bars
 
 SPLIT, HALF = pd.Timestamp("2021-06-01"), pd.Timestamp("2024-01-01")
-INV_START = pd.Timestamp("2021-09-01")
+REJ = "--rejudge" in sys.argv               # 2016 – 투자자 자료 재판정(2026-10-08): 투자자 판도 두 기간 판정
+INV_START = pd.Timestamp("2016-01-01" if REJ else "2021-09-01")
 BOX = 30
 
 
@@ -196,7 +197,7 @@ def main() -> int:
     for mode in ("inv", "prog"):
         folder = (detail_path("000660") if mode == "inv" else program_path("000660")).parent
         codes = sorted(p.stem for p in folder.glob("*.csv"))
-        if mode == "prog":                                        # 검증용 791종목만
+        if mode == "prog" or REJ:                                 # 검증용 791종목만
             from universe_all import validation_codes
             codes = sorted(set(codes) & set(validation_codes()))
         D, A, S = [], [], []
@@ -207,23 +208,24 @@ def main() -> int:
             S += s1
         D, A, S = pd.DataFrame(D), pd.DataFrame(A), pd.DataFrame(S)
         for nm, df in (("dist", D), ("acc", A), ("asym", S)):
-            df.to_csv(results_dir() / f"flow_{nm}_{mode}.csv", index=False)
+            df.to_csv(results_dir() / f"flow_{nm}_{mode}{'_rejudge' if REJ else ''}.csv", index=False)
         D, A = D.dropna(subset=["R"]), A.dropna(subset=["R"])
-        lab = "투자자 판(197종목, 2021-09~)" if mode == "inv" else "프로그램 판(약 790종목, 2016~)"
+        lab = ("투자자 판(약 790종목, 2016~ 재판정)" if REJ else "투자자 판(197종목, 2021-09~)") if mode == "inv" else "프로그램 판(약 790종목, 2016~)"
+        jm = "prog" if REJ else mode                              # 재판정: 투자자 판도 앞 · 최근 두 기간 판정
         out = {"종목 수": len(codes)}
-        out["② 분산"] = judge_events(D[D.g == "분산"], D[D.g == "메이저 매수"], mode, 0.15, rng)
+        out["② 분산"] = judge_events(D[D.g == "분산"], D[D.g == "메이저 매수"], jm, 0.15, rng)
         out["② 5일 안 박스 상단 아래 되돌림"] = {g: round(float(x.rev5.mean()), 3) for g, x in D.groupby("g")}
         out["② 그 외 R"] = round(float(D[D.g == "그 외"].R.mean()), 3)
-        out["② 사후 서술: 돌파일 메이저 순매도(크기 무관) − 순매수"] = judge_events(D[D.F < 0], D[D.F > 0], mode, 0.15, rng)
+        out["② 사후 서술: 돌파일 메이저 순매도(크기 무관) − 순매수"] = judge_events(D[D.F < 0], D[D.F > 0], jm, 0.15, rng)
         main_k = "외국인" if mode == "inv" else "프로그램"
-        out[f"① 매집({main_k})"] = judge_events(A[A[main_k]], A[~A[main_k]], mode, 0.15, rng)
+        out[f"① 매집({main_k})"] = judge_events(A[A[main_k]], A[~A[main_k]], jm, 0.15, rng)
         if mode == "inv":
             for k in ("연기금", "사모"):
-                out[f"① 서술 {k}"] = judge_events(A[A[k]], A[~A[k]], mode, 0.15, rng)
-        out["③ 비대칭"] = asym_eval(S, mode, rng)
+                out[f"① 서술 {k}"] = judge_events(A[A[k]], A[~A[k]], jm, 0.15, rng)
+        out["③ 비대칭"] = asym_eval(S, jm, rng)
         res[lab] = out
         print(lab, json.dumps(out, ensure_ascii=False, indent=1), flush=True)
-    (results_dir() / "flow_hypotheses.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    (results_dir() / ("flow_hypotheses_rejudge.json" if REJ else "flow_hypotheses.json")).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
 
 

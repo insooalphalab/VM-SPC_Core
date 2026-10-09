@@ -2,6 +2,9 @@
 
 data/_investor_detail/{code}.csv — 종목 추적(stock_track/flow.py)·수급 검증·손절·수량 페이지가 함께 쓰는 유일한 수급 저장소.
   python stock_track/collect_investor_detail.py     # 센서 종목 191개, 2021-09~ (처음 약 50분)
+  python stock_track/collect_investor_detail.py --validation [--since=20160101] [--interval=0.1]
+                                                    # 검증용 약 790종목, 2016~ (기존 파일은 앞쪽만 덧붙임, 약 2시간)
+KIS 종목별 투자자 일별은 2016년까지 내려온다(2026-10-08 확인 — 예전 "2021-09 이전 없음"은 사실이 아님).
 """
 from __future__ import annotations
 
@@ -49,7 +52,7 @@ def load_detail(code: str) -> pd.DataFrame | None:
 
 def fetch(caller: RateLimitedCaller, code: str, until: str, stop_before: str) -> list[dict]:
     rows, cursor = {}, until
-    for _ in range(80):
+    for _ in range(120):
         try:
             out = caller.get(PATH, TR, {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_INPUT_DATE_1": cursor,
                                         "FID_ORG_ADJ_PRC": "", "FID_ETC_CLS_CODE": ""}).get("output2") or []
@@ -71,14 +74,17 @@ def fetch(caller: RateLimitedCaller, code: str, until: str, stop_before: str) ->
     return [rows[k] for k in sorted(rows) if k >= stop_before]
 
 
-def update(caller: RateLimitedCaller, code: str) -> int:
+def update(caller: RateLimitedCaller, code: str, start: str = START) -> int:
     until = last_complete_day().strftime("%Y%m%d")          # 장중 오늘 값은 미완성
     have = load_detail(code)
     if have is not None and not have.empty:
         last = have.index.max().strftime("%Y%m%d")
         new = fetch(caller, code, until, last) if last < until else []
+        first = have.index.min()
+        if first.strftime("%Y%m%d") > start and first > pd.Timestamp(start) + timedelta(days=10):   # 앞쪽 이력 덧붙이기
+            new += fetch(caller, code, (first - timedelta(days=1)).strftime("%Y%m%d"), start)
     else:
-        new = fetch(caller, code, until, START)
+        new = fetch(caller, code, until, start)
     if not new:
         return 0
     df = pd.DataFrame(new)
@@ -91,11 +97,19 @@ def update(caller: RateLimitedCaller, code: str) -> int:
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    caller, t0, failed = RateLimitedCaller(), time.time(), []
-    codes = sorted(sensor_universe())
+    args = sys.argv[1:]
+    opt = {a.split("=")[0]: (a.split("=") + [""])[1] for a in args}
+    caller, t0, failed = RateLimitedCaller(min_interval=float(opt.get("--interval") or 0.35)), time.time(), []
+    start = opt.get("--since") or START
+    if "--validation" in opt:                                # 검증용 약 790종목만(전 종목 수집 안 함)
+        from universe_all import validation_codes
+        codes = sorted(validation_codes())
+        start = opt.get("--since") or "20160101"
+    else:
+        codes = sorted(sensor_universe())
     for n, code in enumerate(codes, 1):
         try:
-            update(caller, code)
+            update(caller, code, start)
         except Exception as e:
             failed.append(code)
             log.warning("%s 실패: %s", code, e)

@@ -30,7 +30,7 @@ from v2_config import KST, Params, data_dir, load_baskets, results_dir
 from v2_cusum import cusum
 from v2_signals import kalman_features
 from v2_datastore import load_bars
-from box_rules import BOX, FAIL_RECOVER, MAX_HOLD, RETEST_WITHIN, t2_flags
+from box_rules import BOX, EXIT_MA, FAIL_RECOVER, MAX_HOLD, RETEST_WITHIN, t2_flags
 
 TARGETS = _ROOT / "scenario_targets.json"
 TARGETS_EXAMPLE = _ROOT / "scenario_targets.example.json"
@@ -364,13 +364,103 @@ def reference_html(code: str, bars: pd.DataFrame, close: float) -> str:
         pass
     if not parts:
         return ""
-    return ('<details class="ref"><summary>참고 자료 (트래커) — 판단에 쓰지 않음</summary>' + "".join(parts)
-            + '<p class="sub">리포트 · 공시 · 실적 · 수급은 검증에서 이후 방향을 알려 주지 않았다(9.15 · 9.17 · 9.82 · 9.106). 기업 상태 점검용.</p></details>')
+    return ('<details class="fold"><summary>참고 자료 (트래커) — 판단에 쓰지 않음</summary>' + "".join(parts)
+            + '<p class="sub">리포트 · 공시 · 실적 · 수급은 검증에서 이후 방향을 알려 주지 않았다(9.15 · 9.17 · 9.82 · 9.106) — 예외는 보유 판단의 하락장 이탈일 수급(9.269)과 기관 누적 매수(약함). 기업 상태 점검용.</p></details>')
+
+
+def basis_html(code: str, bars: pd.DataFrame, st: dict, hold: dict | None) -> str:
+    """승률 · 판단 산출 근거(접힘). 관심 = 오늘의 후보와 같은 승률 계산을 항목별로, 보유 = 장세별 순위 판단의 재료."""
+    state = (MARKET.get("state") or {}).get("state") or "횡보·전환"
+    parts = []
+    if hold:
+        comp = trend_components(bars, code)
+        pc = xs_pct(comp)
+        rule = HOLD_RULE.get(state)
+        names = {"ma60": "60일선 대비", "ma120": "120일선 대비", "hi52": "52주 고가 대비", "rs": "RS(3–12개월 가중 수익률)"}
+        rows = "".join(f'<tr><td>{nm}</td><td>{comp[k]:+.1%}</td><td>상위 {max(1, round((1 - pc[k]) * 100))}%</td></tr>'
+                       for k, nm in names.items() if k in comp and k in pc)
+        if rows:
+            parts.append('<h4>추세 강도 재료 (오늘의 후보 모집단 안 순위, 전날 기준)</h4>'
+                         f'<table><tr><th>항목</th><th>값</th><th>순위</th></tr>{rows}</table>')
+        if "trend" in pc:
+            parts.append(f'<p>추세 강도 = 네 항목 백분위 평균 → 상위 {max(1, round((1 - pc["trend"]) * 100))}%. '
+                         f'판단 기준({state}): {"60일선 위치" if rule and rule[0] == "ma60" else "추세 강도"} 상위 20% → '
+                         f'{(rule[1] if rule else "판단 없음")}{(" · 하위 20% → " + rule[2]) if rule and rule[2] else ""}. 상승장 상위 5%는 (강함).</p>')
+        parts.append('<p>근거: 9.81(장세별 추세 강도) · 9.86(횡보 60일선) · 9.93(문턱). 이후 20일 시장 대비 초과수익 기준.</p>')
+        if state == "하락장":
+            parts.append('<p>이탈일 수급(9.269 · 9.271): 하락장에서 음봉으로 박스 하단 · 60일 최저 종가를 깬 날, 외인 + 기관이 20일 중 최대로 순매수한 종목은 '
+                         '같은 날 순매도한 종목보다 이후 20일 시장 대비 +2.2%p(+3.3% vs +1.1%, 두 기간 · 추세 강도 3분위 모두 같은 방향). '
+                         '그날 사는 신호는 아니다 — 단독 매매는 손절 폭을 바꿔도 2021 – 2023에 0 근처.</p>')
+        parts.append('<p>기관 누적 매수(9.267 · 9.268, 약함): 기관합계 20일 누적 순매수 ÷ 거래대금 상위 20%는 추세 강도를 맞춰도 세 장세 · 두 기간 모두 '
+                     '이후 20일 덜 올랐다(−0.4 – −0.8%p, 이미 강한 종목에서 −1%p 안팎).</p>')
+        pb = pbr_band(code, bars)
+        if pb is not None and state in ("횡보·전환", "하락장"):
+            parts.append(f'<h4>PBR 상단 (지금 자기 5년 중 상위 {max(1, round((1 - pb) * 100))}%)</h4>'
+                         '<p>PBR(종가 ÷ 공시일 기준 자본)이 자기 5년 중 상위 20%면 판단 뒤에 "PBR 상단"을 붙인다. 횡보 · 하락장의 약세 판단 종목 중 이 경우는 '
+                         '이후 20일 시장 대비 +1.0–1.4%p 덜 약했다 — 시장이 이미 비싸게 쳐주는 주도주라 버틴 쪽(9.128).</p>'
+                         '<p>밴드 문턱 · 기간 · 강도 문턱을 바꾼 18개 조합 중 하락장 14개 · 횡보 16개에서 성립, 2021 이후 두 반쪽 같은 방향(9.129). '
+                         '상승장은 2016–2021에 반대라 쓰지 않음.</p>')
+        title = "판단 산출 근거"
+    else:
+        try:
+            import screen as sc
+            table = sc.winrate_table()
+            fns = (sc.breakout_first, sc.breakout_recent) if state == "상승장" else (sc.failure_entry, sc.failure_recent, sc.failure_wait)
+            x = next((y for y in (f(bars, st) for f in fns) if y), None)
+        except Exception as e:
+            x, table = None, None
+            parts.append(f'<p>계산 생략: {html.escape(str(e))}</p>')
+        if x is None:
+            parts.append(f'<p>오늘 {state} 규칙에 맞는 셋업이 없어 승률을 계산하지 않음.</p>')
+        elif x.get("kind") == "breakout":
+            c = (table or {}).get("breakout_rs", {}).get(state) or {}
+            parts.append('<h4>돌파 승률 = 묶음 통계 (종목별 모형 없음)</h4>'
+                         f'<p>{state} · RS 70 이상 30일 박스 첫 돌파 {c.get("n", "–")}건(2016–): 승률 {c.get("win", 0):.1%} · '
+                         f'기대값 {c.get("R", 0):+.2f}R · 수익 배수 ×{(c.get("pf") or 0):.2f}. 청산 = 손절 돌파일 종가 − 1ATR · 30일선 · 120일(9.62 · 9.72 · 9.251).</p>')
+        else:
+            if st.get("b_date") is not None:
+                x["prog_z"] = sc.program_z(code, bars, st["b_date"])
+            r = sc.rate(x, state, table)
+            m = (table or {}).get("model")
+            if m:
+                cf = m["coef"]
+                dep = min(max(x.get("depth") or 0, 0.0), m["depth_cap"])
+                cpos = x["cpos"] if x.get("cpos") is not None else m.get("cpos_mean", 0.75)
+                pz = x["prog_z"] if x.get("prog_z") is not None else m.get("prog_z_mean", 0.0)
+                items = [("상수", "", cf[0]), ("T² 동반", "예" if x.get("t2") else "아니오", cf[1] * float(bool(x.get("t2")))),
+                         ("장세 횡보·전환", "예" if state == "횡보·전환" else "아니오", cf[2] * (state == "횡보·전환")),
+                         ("장세 하락장", "예" if state == "하락장" else "아니오", cf[3] * (state == "하락장")),
+                         (f"이탈 깊이(상한 {m['depth_cap']:.0%})", f"{dep:.1%}", cf[4] * dep)]
+                if len(cf) > 5:
+                    items.append(("복귀 캔들 종가 위치", f"{cpos:.2f}" + ("" if x.get("cpos") is not None else " (평균값)"), cf[5] * cpos))
+                if len(cf) > 6:
+                    items.append(("이탈일 프로그램 매도 z", f"{pz:+.2f}" + ("" if x.get("prog_z") is not None else " (평균값)"), cf[6] * pz))
+                if len(cf) > 7:
+                    items.append(("2021 이후 × 횡보 보정", "예" if state == "횡보·전환" else "아니오", cf[7] * (state == "횡보·전환")))
+                z = sum(v for *_, v in items)
+                rows = "".join(f'<tr><td>{a}</td><td>{b}</td><td>{v:+.3f}</td></tr>' for a, b, v in items)
+                parts.append('<h4>승률 = 로지스틱 모형 (9.45 · 9.48 · 9.79 · 9.85)</h4>'
+                             f'<table><tr><th>항목</th><th>값</th><th>계수 × 값</th></tr>{rows}'
+                             f'<tr><td><b>합계 z</b></td><td></td><td><b>{z:+.3f}</b></td></tr></table>'
+                             f'<p>승률 = 1 ÷ (1 + e<sup>−z</sup>) = <b>{1 / (1 + np.exp(-z)):.1%}</b> · 비용 0.3% 뺀 수익 > 0 기준. '
+                             f'뒤 기간(2021-06–) AUC {(m.get("검증_2021_06_이후") or {}).get("AUC", "–")}.</p>')
+            if r.get("R") is not None:
+                t2txt = "T² 동반" if x.get("t2") else "T² 없음"
+                parts.append(f'<h4>기대값 · 수익 배수 = 같은 묶음({t2txt} · {state}) 통계</h4>'
+                             f'<p>{r.get("n_hist", 0):,}건: 기대값 {r["R"]:+.2f}R · 수익 배수 ×{(r.get("pf") or 0):.2f} · '
+                             f'같은 손절 · 목표로 무작위 날 샀을 때 승률(평소) {(r.get("ctrl_win") or 0):.0%}. 청산 = 손절 이탈 저점 · 목표 박스 상단 · 20일.</p>')
+            if x.get("depth") is not None:
+                star = "★" if x["depth"] >= sc.FULL_STAR else "☆" if x["depth"] >= sc.HALF_STAR else "없음(얕은 이탈)"
+                pb = sc.pbr_low(code, bars, st["b_date"]) if st.get("b_date") is not None else None
+                parts.append(f'<p>별: 깊이 {x["depth"]:.1%} → {star}'
+                             + (" · 이탈일 PBR 5년 하위 10% → ☆ 추가(9.121)" if pb and state != "상승장" else "") + '.</p>')
+        title = "승률 산출 근거"
+    return f'<details class="fold"><summary>{title}</summary>{"".join(parts)}</details>'
 
 
 def flow_states(code: str, index: pd.DatetimeIndex) -> list[tuple[str, str, str]]:
     """외국인·프로그램 순매수의 CUSUM 경보 상태(9.21과 같은 설정: 60일 정규화, k 0.5, h 4.5).
-    방향이 약하게 기울 뿐 판정 미달이라 참고 표시만 한다. (이름, 상태 문구, 색 클래스) 목록."""
+    이후 가격과는 관계없음(9.21 재판정 · 9.268 · 9.272) — 근거에 넣지 않고 상태 칸에 흐름 상황만 표시. (이름, 상태 문구, 색 클래스) 목록."""
     from collect_investor_detail import load_detail
     from collect_program import load_program
     from flow_alarm import flow_cusum
@@ -509,6 +599,21 @@ def plans(bars: pd.DataFrame, st: dict) -> list[dict]:
     return out
 
 
+def rec_day(bars: pd.DataFrame, st: dict) -> str | None:
+    c = bars["close"].to_numpy(float)
+    b = int(bars.index.get_loc(st["b_date"]))
+    r = next((k for k in range(b + 1, len(c)) if c[k] > st["L"]), None)
+    return None if r is None else f"{bars.index[r]:%Y-%m-%d}"
+
+
+def mass_days() -> set:
+    """오늘의 후보(screen.py)가 기록한 대량 복귀일(복귀 섹터 ≥ 20, 9.152)."""
+    try:
+        return set(json.loads((results_dir() / "scenario" / "mass_days.json").read_text(encoding="utf-8")))
+    except Exception:
+        return set()
+
+
 def _st(st: dict) -> dict:
     return {"status": st["status"], "detail": st["detail"]}
 
@@ -558,11 +663,11 @@ def svg_chart(bars: pd.DataFrame, pl: list[dict], ctl: dict, cid: str) -> str:
         tgt = pl[1]["target"]
         parts.append(f'<line x1="{x(n - BOX):.1f}" x2="{W - padr}" y1="{y(tgt):.1f}" y2="{y(tgt):.1f}" class="lv-tg"/>')
         labels.append([y(tgt), f"{tgt:,.0f}", "lv-t"])
-    else:                                          # 보유 탭: 시나리오 대신 50일선
-        m50 = bars["close"].rolling(50).mean().iloc[-n:].to_numpy()
+    else:                                          # 보유 탭: 시나리오 대신 30일선
+        m50 = bars["close"].rolling(EXIT_MA).mean().iloc[-n:].to_numpy()
         pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(m50) if v == v)
         parts.append(f'<polyline points="{pts}" class="lv-ma50" fill="none"/>')
-        labels.append([y(m50[-1]), f"50일선 {m50[-1]:,.0f}", "lv-t"])
+        labels.append([y(m50[-1]), f"30일선 {m50[-1]:,.0f}", "lv-t"])
     labels.sort(key=lambda t: t[0])                 # 가격 라벨이 겹치지 않게 위에서부터 최소 12px 간격
     for i in range(1, len(labels)):
         labels[i][0] = max(labels[i][0], labels[i - 1][0] + 12)
@@ -659,12 +764,12 @@ def market_state(bars: pd.DataFrame) -> dict | None:
 
 # 장세별 한 줄 — 9.37·9.38·9.39·9.40 결과(센서·코스피·코스닥 표본 범위). act = 할 것, nums = 근거 숫자
 REGIME_GUIDE = {
-    "상승장": {"favor": "돌파 매매 ↑ (RS 70↑, 50일선 이탈까지 보유) · 가짜 이탈 쉼",
-              "nums": "돌파 승률 17% · +0.45R · ×1.5 | 가짜 이탈 기대 ≈ 0"},
-    "횡보·전환": {"favor": "가짜 이탈 ↑ (장세 중 최고) · 돌파 추격 ✕",
-                "nums": "가짜 이탈 +0.5R | 돌파 무작위 수준"},
-    "하락장": {"favor": "가짜 이탈 보통 · 돌파 ✕ · 응축 종목 ✕",
-              "nums": "가짜 이탈 +0.1~0.4R | 돌파 −1~2% | 응축 20일 뒤 −2~3%p"},
+    "상승장": {"favor": "돌파 매매 ↑ (RS 70↑, 30일선 이탈까지 보유) · 가짜 이탈 쉼",
+              "nums": "돌파 승률 20% · +0.35R · ×1.4 | 가짜 이탈 기대 ≈ 0"},
+    "횡보·전환": {"favor": "신규 매수는 대량 복귀일만(연 4회 안팎) · 평소엔 보유 관리 · 돌파 추격 ✕",
+                "nums": "대량 복귀일 가짜 이탈 +0.56R · 평소 날 −0.04R(9.153) | 돌파 무작위 수준"},
+    "하락장": {"favor": "신규 매수는 대량 복귀일만(연 4회 안팎) · 돌파 ✕ · 응축 종목 ✕",
+              "nums": "대량 복귀일 가짜 이탈 +0.56R · 평소 날 −0.04R(9.153) | 돌파 −1~2% | 응축 20일 뒤 −2~3%p"},
 }
 
 
@@ -734,9 +839,40 @@ def trend_components(bars: pd.DataFrame, code: str | None = None) -> dict:
             if pg is not None and len(pg) >= 45:
                 t = pg.iloc[-60:]
                 out["prog60"] = float(t["prog_net"].sum() / t["value"].sum()) if t["value"].sum() else np.nan
+                from collect_investor_detail import load_detail
+                iv = load_detail(code)
+                if iv is not None and len(iv) >= 15:                  # 9.267 · 9.268: 기관합계 20일 누적 ÷ 거래대금
+                    v20 = pg["value"].iloc[-20:].sum()
+                    out["inst20"] = float(iv["기관합계"].iloc[-20:].sum() * 1e6 / v20) if v20 else np.nan
         except Exception:
             pass
     return out
+
+
+def absorption(code: str, bars: pd.DataFrame, last: int = 20) -> tuple | None:
+    """9.269 · 9.271: 최근 last거래일(하락장이 이어진 날 안, 최대 20) 안 마지막 이탈일(음봉 · 30일 박스 하단 또는 60일 최저 종가 아래 마감)의 외인 + 기관 수급.
+    (날짜, "흡수" | "매도") — 흡수 = 순매수이면서 20일 중 최대, 매도 = 순매도. 그 사이면 None."""
+    try:
+        from collect_investor_detail import load_detail
+        from collect_program import load_program
+        iv, pg = load_detail(code), load_program(code)
+        if iv is None or pg is None or iv.empty or pg.empty:
+            return None
+        o, c, l = bars["open"], bars["close"], bars["low"]
+        brk = (c < o) & ((c < l.rolling(BOX).min().shift(1)) | (c < c.rolling(60).min().shift(1)))
+        F = ((iv["외국인"] + iv["기관합계"]) * 1e6 / pg["value"]).reindex(bars.index)
+        if last < 1:
+            return None
+        days = brk.iloc[-last:][brk.iloc[-last:]].index
+        if not len(days):
+            return None
+        d = days[-1]
+        f, fmax = F.get(d), F.loc[:d].iloc[-20:].max()
+        if f is None or f != f:
+            return None
+        return (d, "흡수") if f > 0 and f >= fmax else (d, "매도") if f < 0 else None
+    except Exception:
+        return None
 
 
 def trend_pct(bars: pd.DataFrame) -> float | None:
@@ -757,9 +893,10 @@ HOLD_RULE = {"상승장": ("trend", "보유 유리", "약세", "최근경향"),
              "하락장": ("trend", "이익 실현 고려", None, "검증됨"),
              "횡보·전환": ("ma60", "되돌림 주의", None, "최근경향")}
 # 겹치지 않는 참고(약함) 요소 — 상위 20%일 때만 태그(9.87). (요소, 태그)
-HOLD_WEAK = {"상승장": [("bbw", "변동성 큼 +"), ("r5", "단기 강세 +")],
-             "하락장": [("bbp", "밴드 상단 −"), ("bbw", "변동성 큼 +"), ("prog60", "프로그램 누적 매수 −")],
-             "횡보·전환": [("ma5", "단기 과열 −")]}
+HOLD_WEAK = {"상승장": [("bbw", "변동성 큼 +"), ("r5", "단기 강세 +"), ("inst20", "기관 누적 매수 −")],
+             "하락장": [("bbp", "밴드 상단 −"), ("bbw", "변동성 큼 +"), ("prog60", "프로그램 누적 매수 −"), ("inst20", "기관 누적 매수 −")],
+             "횡보·전환": [("ma5", "단기 과열 −"), ("inst20", "기관 누적 매수 −")]}
+# inst20(9.267 · 9.268): 기관합계 20일 누적 상위 20%는 추세 강도를 맞춰도 세 장세 · 두 기간 모두 이후 덜 오름(약함, 강한 종목에서 −1%p 안팎)
 
 
 def xs_pct(comp: dict) -> dict:
@@ -790,7 +927,7 @@ def fail_early_line(o, c, e: int, d: int, stop: float) -> str | None:
 
 
 def setup_track(bars: pd.DataFrame, buy_date) -> dict | None:
-    """매수일 차트에서 셋업을 찾아 규칙대로 추적. 돌파(9.68 · 9.72): 신호일 종가 − 1ATR 손절, 종가 < 50일선, 최대 120일.
+    """매수일 차트에서 셋업을 찾아 규칙대로 추적. 돌파(9.68 · 9.72): 신호일 종가 − 1ATR 손절, 종가 < 30일선, 최대 120일.
     가짜 이탈(9.18): 이탈~복귀 최저가 손절, 박스 상단 목표, 20일. 못 찾으면 None(일반 보유)."""
     if buy_date is None:
         return None
@@ -803,7 +940,7 @@ def setup_track(bars: pd.DataFrame, buy_date) -> dict | None:
     Ls = bars["low"].rolling(BOX).min().shift(1).to_numpy()
     tr = np.maximum(h - l, np.maximum(abs(h - np.r_[np.nan, c[:-1]]), abs(l - np.r_[np.nan, c[:-1]])))
     atr = pd.Series(tr).rolling(14).mean().to_numpy()
-    ma50 = pd.Series(c).rolling(50).mean().to_numpy()
+    ma50 = pd.Series(c).rolling(EXIT_MA).mean().to_numpy()
     n, d = len(c) - 1, len(c) - e
     lo_ = lambda: l[e:].min() if d > 0 else np.inf
     hi_ = lambda: h[e:].max() if d > 0 else -np.inf
@@ -814,13 +951,13 @@ def setup_track(bars: pd.DataFrame, buy_date) -> dict | None:
             if lo_() <= stop:
                 act = "손절선 닿음 → 정리"
             elif below.any():
-                act = f"50일선 이탈({idx[e + int(np.argmax(below))]:%m/%d}) → 정리"
+                act = f"30일선 이탈({idx[e + int(np.argmax(below))]:%m/%d}) → 정리"
             elif d > 120:
                 act = "120일 기한 → 정리"
             else:
                 act = "보유"
             return {"kind": "돌파", "sig": idx[t], "d": d, "act": act,
-                    "line": f"손절 {stop:,.0f} ({stop / c[n] - 1:+.1%}) · 50일선 {ma50[n]:,.0f} ({ma50[n] / c[n] - 1:+.1%}) · D+{d}"}
+                    "line": f"손절 {stop:,.0f} ({stop / c[n] - 1:+.1%}) · 30일선 {ma50[n]:,.0f} ({ma50[n] / c[n] - 1:+.1%}) · D+{d}"}
     for r in range(e - 1, e - 4, -1):                       # 매수일 1~3일 전 복귀
         for b in range(r - 1, r - FAIL_RECOVER - 1, -1):
             if c[b] < Ls[b] and all(c[k] <= Ls[b] for k in range(b, r)) and c[r] > Ls[b]:
@@ -839,6 +976,30 @@ def setup_track(bars: pd.DataFrame, buy_date) -> dict | None:
     return None
 
 
+_FUNDA_CACHE: dict = {}
+PBR_TOP = 0.80              # 9.129: 횡보 · 하락장 약세 판단 종목이 PBR 5년 상위 20%면 약세 신호 약함
+
+
+def pbr_band(code: str, bars: pd.DataFrame) -> float | None:
+    """오늘 PBR(종가 ÷ 공시일 기준 자본)의 자기 직전 1,250거래일 백분위. 자료 없으면 None."""
+    try:
+        if "f" not in _FUNDA_CACHE:
+            from client import dart_dir
+            from valuation import stock_fundamentals
+            _FUNDA_CACHE["f"] = stock_fundamentals(pd.read_csv(dart_dir() / "financials.csv", dtype={"stock_code": str, "rcept_dt": str}))
+        from valuation import _asof
+        f = _FUNDA_CACHE["f"].get(code, {})
+        if "eq" not in f:
+            return None
+        eq = _asof(f["eq"], "equity", bars.index)
+        ser = (bars["close"] / eq.where(eq > 0)).iloc[-1251:].dropna()
+        if len(ser) < 250:
+            return None
+        return float((ser <= ser.iloc[-1]).mean())
+    except Exception:
+        return None
+
+
 def holding_view(code: str, bars: pd.DataFrame, hold: dict) -> tuple[str, list, str]:
     """보유 종목: (머리 문구, 줄 목록, 등급). 오늘 새로 산다면 기준 — 평단 없음."""
     state = (MARKET.get("state") or {}).get("state")
@@ -851,11 +1012,15 @@ def holding_view(code: str, bars: pd.DataFrame, hold: dict) -> tuple[str, list, 
             verdict, grade = rule[1] + (" (강함)" if v >= TREND_STRONG and state == "상승장" else ""), rule[3]   # (강함)은 상승장만(9.93: 횡보 상위 5% 엇갈림)
         elif rule[2] and v <= 1 - TREND_TOP:
             verdict, grade = rule[2], rule[3]
+    if state in ("횡보·전환", "하락장") and verdict.startswith(("되돌림 주의", "이익 실현 고려")):
+        pb = pbr_band(code, bars)
+        if pb is not None and pb >= PBR_TOP:
+            verdict += " · PBR 상단"                                 # 9.128 · 9.129: 이 경우 약세 신호가 약함(근거는 접힌 칸)
     label = "60일선 위치" if rule and rule[0] == "ma60" else "추세 강도"
     rank = f"{label} 상위 {max(1, round((1 - pc[rule[0]]) * 100))}%" if rule and rule[0] in pc else "추세 강도 계산 전"
     weak = [tag for k, tag in HOLD_WEAK.get(state, []) if pc.get(k, 0) >= TREND_TOP]
     trk = setup_track(bars, hold.get("buy_date"))
-    tail = f" ({grade})" if grade else ""
+    tail = f" ({grade})" if grade and grade != "최근경향" else ""      # 최근경향은 화면에 안 씀(사용자: 지저분함) — 뜻은 맨 아래 주석
     if trk:
         head = f"보유 · {trk['kind']}({trk['sig']:%m/%d}) → {trk['act']}"
         lines.append(("warn" if trk["act"] != "보유" else "ok", trk["line"]))
@@ -866,6 +1031,10 @@ def holding_view(code: str, bars: pd.DataFrame, hold: dict) -> tuple[str, list, 
         head = f"보유 · {rank} → {verdict}{tail}"
         if hold.get("buy_date") is not None:
             lines.append(("info", f"매수일 {hold['buy_date']:%m/%d}에 셋업 없음 → 일반 보유로 판단"))
+    ab = absorption(code, bars, min(20, int((MARKET.get("state") or {}).get("days") or 0))) if state == "하락장" else None
+    if ab:                                                       # 9.269 · 9.271: 흡수 − 매도 20일 차이 검증됨(추세 강도와 무관), 단독 매수 신호는 아님
+        lines.append(("ok" if ab[1] == "흡수" else "warn",
+                      f"{ab[0]:%m/%d} 이탈일 외인·기관 " + ("받아 줌 → 판 경우보다 이후 나음 (검증됨)" if ab[1] == "흡수" else "매도 → 받아 준 경우보다 이후 약함 (검증됨)")))
     if weak:
         lines.append(("info", "참고(약함): " + " · ".join(weak)))
     return head, lines, grade
@@ -893,19 +1062,12 @@ def evidence(code: str, bars: pd.DataFrame, st: dict, fl: list, active: list) ->
     vr = float(v.iloc[-1] / v.iloc[-21:-1].mean()) if len(v) > 21 else 0.0
     if ex_today <= PANIC_DROP and vr >= PANIC_VOL:
         con.append(("투매 당일", "유망"))
-    sells = [n for n, t, _ in fl if "순매도" in t]
-    buys = [n for n, t, _ in fl if "순매수" in t]
-    if sells:
-        con.append(("·".join(sells) + " 순매도", "약함"))
-    if buys:
-        pro.append(("·".join(buys) + " 순매수", "약함"))
+    # 외국인 · 프로그램 CUSUM 경보는 근거에서 뺌(2026-10-09 사용자 결정): 790종목 · 2016 – 재판정 · 장세별(9.268) · 급변 · 가속(9.272) 모두 아님. 상태 칸 표시만 남김
     st_m = MARKET.get("state") or {}
     cs_ = current_state(compression_frame(bars)) if st_m.get("state") == "하락장" else None
     if cs_ and cs_["compressed"]:                          # 9.39: 하락장 응축은 20일 뒤 평소보다 −1.9~−2.9%p (4표본 CI < 0)
         con.append(("하락장 응축", "유망"))
     state = st_m.get("state")
-    if a and a["kind"] == "failure" and state == "횡보·전환":
-        pro.append(("횡보장 가짜 이탈", "최근경향"))                 # 9.85: 2021-06~ +0.58R, 두 반쪽 모두 플러스
     tp = trend_pct(bars) if state in ("상승장", "하락장") else None
     if tp is not None and tp >= TREND_TOP:
         if state == "하락장":
@@ -938,7 +1100,7 @@ def evidence_html(pro: list, con: list) -> str:
     top = max(EVIDENCE_W[g] for _, g in pro + con)
     trust = "신뢰 보통" if top >= 3 else "신뢰 낮음~보통" if top >= 2 else "신뢰 낮음"
     side = "찬성 우세" if wp > wc * 1.5 else "반대 우세" if wc > wp * 1.5 else "팽팽"
-    fmt = lambda xs: " · ".join(f"{html.escape(t)}<span class='gr'>({g})</span>" for t, g in xs) or "–"
+    fmt = lambda xs: " · ".join(html.escape(t) + ("" if g == "최근경향" else f"<span class='gr'>({g})</span>") for t, g in xs) or "–"
     share = wp / (wp + wc)
     return (f'<li class="ev"><span class="gi c-up">+</span><span>찬성 {wp:g}: {fmt(pro)}</span></li>'
             f'<li class="ev"><span class="gi c-dn">−</span><span>반대 {wc:g}: {fmt(con)}</span></li>'
@@ -991,10 +1153,10 @@ def guide(bars: pd.DataFrame, st: dict, pl: list[dict], ctl: dict, cs: dict | No
         up_ = (MARKET.get("state") or {}).get("state") == "상승장"
         head = f"아직 매수 신호 없음 · 박스 {L:,.0f}~{H:,.0f} (위치 {pos:.0%})"
         lines.append(("info", f"매수 조건: {H:,.0f} 위 첫 마감 + RS 70 이상(돌파, 상승장)" if up_ else
-                              f"매수 조건: {L:,.0f} 아래 마감 후 {FAIL_RECOVER}일 안 복귀(가짜 이탈)"))
+                              f"매수 조건: {L:,.0f} 아래 마감 후 {FAIL_RECOVER}일 안 복귀 + 그날이 대량 복귀일(가짜 이탈)"))
         if st.get("kind") == "failure" and st.get("status") == "복귀 대기":
             lines.append(("warn" if st.get("t2") else "info",
-                          f"{st['b_date']:%m/%d} 하단 이탈 중 · {st['L']:,.0f} 위로 마감하면 다음 날 시가 매수"
+                          f"{st['b_date']:%m/%d} 하단 이탈 중 · {st['L']:,.0f} 위로 마감한 날이 대량 복귀일이면 다음 날 시가 매수"
                           f"{' · T² 동반 → ★ 검증된 셋업' if st.get('t2') else ' · T² 없음'}"))
     ma = MARKET_ACTIONS.get(code)                          # 거래소 시장조치(darthacking) — 손절·가격 제한이 규칙대로 안 될 수 있음
     if ma:
@@ -1030,7 +1192,7 @@ def guide(bars: pd.DataFrame, st: dict, pl: list[dict], ctl: dict, cs: dict | No
 
 
 def breakout_signal(bars: pd.DataFrame, code: str) -> dict | None:
-    """상승장 관심 종목 — 오늘의 후보와 같은 돌파 규칙(9.62 · 9.68 · 9.72): RS 70 이상 첫 돌파 → 다음날 시가, 손절 돌파일 종가 − 1ATR, 50일선 청산."""
+    """상승장 관심 종목 — 오늘의 후보와 같은 돌파 규칙(9.62 · 9.68 · 9.72): RS 70 이상 첫 돌파 → 다음날 시가, 손절 돌파일 종가 − 1ATR, 30일선 청산."""
     import screen                                           # 함수 안에서 불러 순환 import 를 피한다(screen 이 이 모듈을 불러 씀)
     x = screen.breakout_first(bars, {}) or screen.breakout_recent(bars, {})
     if not x:
@@ -1044,6 +1206,8 @@ def stock_section(code: str, name: str, bars: pd.DataFrame, pooled: dict, first:
     if st.get("kind") == "retest":                          # 리테스트는 지금 전략표에 없음 — 관심 종목도 오늘의 후보와 같은 규칙만
         st = {}
     up = (MARKET.get("state") or {}).get("state") == "상승장"
+    if st.get("kind") == "failure" and st["status"] in ACTIVE and not hold and rec_day(bars, st) not in mass_days():
+        st = {}                                             # 9.152: 대량 복귀일이 아닌 날의 복귀는 기대값 ≈ 0 — 매수 신호로 보이지 않음
     pl = [x for x in plans(bars, st) if x["kind"] == "failure" and not up]
     H, L, M = box_levels(bars, len(bars) - 1)
     close = float(bars["close"].iloc[-1])
@@ -1083,9 +1247,9 @@ def stock_section(code: str, name: str, bars: pd.DataFrame, pooled: dict, first:
         cv = bars["close"].to_numpy(float)
         comp_ = trend_components(bars, code)
         pc = xs_pct(comp_)
-        m50 = cv[-50:].mean() if len(cv) >= 50 else np.nan
+        m50 = cv[-EXIT_MA:].mean() if len(cv) >= EXIT_MA else np.nan
         rank_ = lambda k: f"상위 {max(1, round((1 - pc[k]) * 100))}%" if k in pc else "–"
-        top_facts = (f'<div><span class="k">50일선</span><span class="v">{m50:,.0f}</span><span class="sub">{close / m50 - 1:+.1%}</span></div>'
+        top_facts = (f'<div><span class="k">30일선</span><span class="v">{m50:,.0f}</span><span class="sub">{close / m50 - 1:+.1%}</span></div>'
                      f'<div><span class="k">60일선 대비</span><span class="v">{comp_.get("ma60", np.nan):+.1%}</span><span class="sub">{rank_("ma60")}</span></div>'
                      f'<div><span class="k">추세 강도</span><span class="v">{rank_("trend")}</span><span class="sub">52주 고가 {comp_.get("hi52", np.nan):+.1%}</span></div>'
                      f'<div><span class="k">5일선 대비</span><span class="v">{comp_.get("ma5", np.nan):+.1%}</span><span class="sub">{rank_("ma5")}</span></div>'
@@ -1126,8 +1290,38 @@ def stock_section(code: str, name: str, bars: pd.DataFrame, pooled: dict, first:
       <div class="co-row"><span class="k">자본 정책 공시(180일)</span><span>{html.escape(ev_txt)}</span></div>
       <div class="co-row"><span class="k">다음 정기보고서</span><span>{html.escape(nr_txt)}</span></div>
     </div>
+    {basis_html(code, bars, st, hold)}
     {reference_html(code, bars, close)}
     </section>"""
+
+
+# 2026-10-09 사용자 결정: Golden 트래커 디자인(색 토큰 · 글꼴 · 칩 · 카드)을 입힌 테마 — 오늘의 후보부터 시범, 보고 괜찮으면 다른 페이지로
+GOLDEN_THEME = r"""<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;900&family=IBM+Plex+Mono:wght@400;600&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#0a0e16; --card:#141a26; --line:#252d3d; --tx:#e6edf6; --mut:#9aa7bd; --dim:#7d8aa3; --faint:#5b677d;
+          --up:#2ecc71; --dn:#f4556b; --warn:#f0b429; --acc:#22d3c5; --blue:#4a8cff; --pur:#a06bff; }
+  body { font-family:'Noto Sans KR',-apple-system,"Malgun Gothic",sans-serif; font-size:14px; line-height:1.55; padding:0 16px 40px; max-width:820px; }
+  .rb { height:4px; background:linear-gradient(90deg,#f4556b,#f0b429,#2ecc71,#22d3c5,#4a8cff,#a06bff); margin:0 -16px 18px; }
+  h1 { font-family:'Archivo','Noto Sans KR',sans-serif; font-weight:900; font-size:1.6rem; letter-spacing:.3px; margin:6px 0 4px; }
+  .intro { font-size:0.78rem; color:var(--mut); border-left:3px solid var(--warn); background:#10151f; padding:6px 10px; border-radius:0 6px 6px 0; }
+  .card, .plan, .guide, .market, .holdsum, details.fold, .budget { border-radius:10px; border-color:var(--line); }
+  .guide { border-left-width:4px; } .guide.on { border-left-color:var(--warn); }
+  .g-head { font-family:'Archivo','Noto Sans KR',sans-serif; font-weight:900; font-size:1.05rem; }
+  .market b { font-family:'Archivo','Noto Sans KR',sans-serif; font-weight:900; font-size:1.05rem; }
+  .tabs label { background:#0f1420; border-color:var(--line); font-size:0.82rem; padding:5px 11px; }
+  .nm { font-family:'Archivo','Noto Sans KR',sans-serif; font-weight:900; color:var(--acc); }
+  .px, .v, table.lv td, details.fold td, .size b, .evt, .badge { font-family:'IBM Plex Mono',ui-monospace,monospace; font-variant-numeric:tabular-nums; }
+  .px { font-weight:600; }
+  .badge { border-radius:999px; background:#0f1420; }
+  .badge.on { color:var(--warn); border-color:rgba(240,180,41,.5); background:rgba(240,180,41,.1); }
+  .badge.vf { color:var(--up); border-color:rgba(46,204,113,.5); background:rgba(46,204,113,.08); }
+  .plan.active { border-color:var(--warn); } .plan.verified { border-color:rgba(46,204,113,.6); }
+  .market.up { border-color:rgba(46,204,113,.5); background:linear-gradient(90deg,rgba(46,204,113,.08),var(--card) 40%); }
+  .market.dn { border-color:rgba(244,85,107,.5); background:linear-gradient(90deg,rgba(244,85,107,.08),var(--card) 40%); }
+  .market.side { border-color:rgba(240,180,41,.5); background:linear-gradient(90deg,rgba(240,180,41,.08),var(--card) 40%); }
+  .k { letter-spacing:.2px; text-transform:none; }
+</style>"""
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -1207,13 +1401,13 @@ PAGE = r"""<!DOCTYPE html>
   .flow .muted { opacity:.75; font-size:0.78rem; line-height:1.5; }
   .co .co-row { display:flex; flex-direction:column; gap:2px; margin-top:8px; font-size:0.85rem; }
   .co .co-row a { color:inherit; border-bottom:1px dotted #64748b; text-decoration:none; }
-  details.ref { margin-top:8px; border:1px solid var(--line); border-radius:12px; background:var(--card); padding:8px 12px; font-size:0.8rem; }
-  details.ref summary { color:var(--mut); cursor:pointer; }
-  details.ref h4 { margin:12px 0 4px; font-size:0.8rem; color:var(--mut); font-weight:600; }
-  details.ref table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
-  details.ref th, details.ref td { padding:2px 4px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; }
-  details.ref th:first-child, details.ref td:first-child { text-align:left; }
-  details.ref ul { margin:0; padding-left:16px; } details.ref p { margin:2px 0; }
+  details.fold { margin-top:8px; border:1px solid var(--line); border-radius:12px; background:var(--card); padding:8px 12px; font-size:0.8rem; color:var(--mut); }
+  details.fold > summary { color:var(--mut); cursor:pointer; font-weight:600; }
+  details.fold h4 { margin:12px 0 4px; font-size:0.8rem; color:var(--mut); font-weight:600; }
+  details.fold table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  details.fold th, details.fold td { padding:2px 4px; text-align:right; border-bottom:1px solid var(--line); }
+  details.fold th:first-child, details.fold td:first-child { text-align:left; }
+  details.fold ul { margin:0; padding-left:16px; } details.fold p { margin:6px 0; line-height:1.6; }
   .chart .lv-t { fill:var(--mut); font-size:11px; } .chart .ax { fill:var(--faint); font-size:10px; }
   .plans { display:grid; grid-template-columns:1fr; gap:0 12px; }
   @media (min-width:640px) { .plans { grid-template-columns:1fr 1fr; } .facts { grid-template-columns:1fr 1fr 1fr 1fr; } }
@@ -1245,7 +1439,8 @@ PAGE = r"""<!DOCTYPE html>
   __HOLDSUM__
   __RADIOS__<div class="tabs">__TABS__</div>
   __SECTIONS__
-  <details><summary>근거와 한계</summary>
+  <details class="fold"><summary>근거와 한계</summary>
+    <p>기간 · 갭 규칙: 돌파는 30일선 이탈 또는 120거래일(보유 중앙 4일 · 90%가 31일 안에 끝나 120일에 닿는 건 0.05%) · 가짜 이탈은 박스 상단 또는 20거래일. 아침 시가가 이미 손절선 아래면 기다리지 않고 시가에 판다 — 승률 · R도 그렇게 계산했다(돌파 손절의 6% · 가짜 이탈 손절의 11%가 갭, 평균 추가 손실 −0.38R · −0.24R, 나쁜 10%는 −0.85R · −0.52R, 9.132).</p>
     <p>박스 = 최근 __BOX__거래일 고가·저가, 중간선 = 그 가운데. 진입은 조건이 나온 다음 날 시가, 같은 날 손절·목표를 둘 다 닿으면
       손절로 보고, 20거래일 안에 둘 다 안 닿으면 그날 종가로 끝낸다고 가정했습니다.</p>
     <p><b>가짜 이탈 후 복귀는 이탈일에 T²가 관리한계를 넘었을 때만 검증된 셋업입니다</b>(검증이력 9.27): 센서 종목 2016~2026
@@ -1261,14 +1456,16 @@ PAGE = r"""<!DOCTYPE html>
     <p>찬성·반대 무게는 통계로 계산한 확률이 아니라 검증 등급에 따라 정한 값입니다: 검증됨(표본 밖 재현) 3 · 유망(두 표본 일관이나
       간발 미달) 2 · 최근경향 1.5 · 약함(판정 미달, 방향만 일관) 1 · 참고(검증 안 됨·재현 실패) 0.5. 신뢰 문구는 가장 강한 근거의 등급으로 정합니다.
       응축·관리선·거래량은 방향이 아니라 수량 조절 항목이라 여기 넣지 않습니다 — 예외: 코스피 하락장의 응축은 20일 뒤 같은 장세 평소보다 −1.9~−2.9%p로 4개 표본 모두 확실해(9.39) 반대 근거(유망)로 넣습니다. 상승장 응축은 방향이 없었습니다.</p>
-    <p>관심 종목의 매수 규칙은 오늘의 후보와 같습니다: 상승장 = RS 70 이상 첫 돌파(다음날 시가, 손절 돌파일 종가 − 1ATR, 50일선 청산), 횡보·하락장 = 가짜 이탈.
+    <p>관심 종목의 매수 규칙은 오늘의 후보와 같습니다: 상승장 = RS 70 이상 첫 돌파(다음날 시가, 손절 돌파일 종가 − 1ATR, 30일선 청산), 횡보·하락장 = 대량 복귀일(같은 날 복귀가 20개 섹터 이상)에 복귀한 가짜 이탈만(9.152).
       탭의 노란 점 = 오늘 매수 신호 있음.</p>
     <p>수급 흐름은 외국인·프로그램 순매수가 평소와 다르게 꾸준히 쌓이는지(CUSUM 경보)만 보여 줍니다. 하루치 수급은 가격과 같은 날에만
-      붙어 있고 다음 날부터는 앞서지 않았습니다(9.15). 꾸준한 순매수·순매도 경보는 외국인에서만 설정과 상관없이 맞는 방향으로 약하게
-      기울었지만(20일 평균 초과 차이 약 1%p) 판정 기준에는 못 미쳤고, 기관은 연기금·투신·사모 등으로 나눠도 정보가 없었습니다(9.21·9.22).</p>
+      붙어 있고 다음 날부터는 앞서지 않았습니다(9.15). 꾸준한 순매수·순매도 경보는 790종목 · 2016년부터로 늘려 다시 보니 외국인 · 기관
+      세부 주체 · 장세별 모두 이후 20일과 관계가 없었습니다(9.21 · 9.22 재판정 · 9.268).</p>
+    <p>보유 판단에 쓰는 수급은 둘: 하락장 이탈일에 외인 · 기관이 받아 줬는지(받아 줌 = 판 경우보다 이후 나음, 검증됨 · 9.269 · 9.271)와
+      기관 20일 누적 매수 상위(이후 덜 오름, 참고(약함) · 9.267 · 9.268).</p>
     <p>보유 판단(평단 무관): 상승장 = 추세 강도 상위 20% 보유 유리 · 하위 20% 약세(최근경향) / 횡보·전환 = 60일선 위치 상위 20% 되돌림 주의(최근경향) /
       하락장 = 추세 강도 상위 20% 이후 상대 약세 → 이익 실현 고려(검증됨). 상승장 상위 5%는 (강함)(횡보 · 하락장은 상위 5%가 더 강하지 않아 표시 안 함, 9.93). 참고(약함)는 겹치지 않는 요소만(9.81 · 9.85~9.88).
-      추세 강도 = 60·120일선 위치 · 52주 고가 대비 · RS의 백분위 평균, 기준은 오늘의 후보 200종목. 매수일을 적은 보유는 그날 셋업 규칙(돌파: 50일선 · 120일 /
+      추세 강도 = 60·120일선 위치 · 52주 고가 대비 · RS의 백분위 평균, 기준은 오늘의 후보 200종목. 매수일을 적은 보유는 그날 셋업 규칙(돌파: 30일선 · 120일 /
       가짜 이탈: 목표 · 20일)을 함께 추적. 가짜 이탈 보유는 매수 후 1~3일째 종가가 진입가 대비 몇 R인지로 손절로 끝날 확률을 표시
       (평소 = 가짜 이탈 전체의 손절 비율 59%. 3일째 −0.5R 아래 82% · +0.5R 이상 29%, 두 기간 같은 계단 — 9.92). 확률이 높아도 남은 기대값은 0 이상이라 일찍 정리하지 않고 손절선만 지킴.</p>
     <p>최근경향 = 2016~2021엔 없거나 반대였지만 최근 5년을 반으로 나눠도 두 쪽 모두 같은 방향인 결과(9.85). 시장이 바뀌면 사라질 수 있어 매년 다시 판정.</p>
@@ -1288,7 +1485,7 @@ def hold_summary_html() -> str:
 
 
 def build(codes: list[str], fetch: bool = True, holdings: dict | None = None, out_name: str = "risk_scenarios.html",
-          title: str = "박스권 매수·손절", lead: str = "", summary_name: str = "summary.json") -> str:
+          title: str = "박스권 매수·손절", lead: str = "", summary_name: str = "summary.json", theme: str = "") -> str:
     SUMMARY.clear()
     pooled = pooled_outcomes()
     holdings = target_holdings() if holdings is None else holdings
@@ -1340,6 +1537,8 @@ def build(codes: list[str], fetch: bool = True, holdings: dict | None = None, ou
             .replace("__RADIOS__", "".join(radios) + f'<style>{"".join(tab_css)}</style>').replace("__TABS__", "".join(tabs)).replace("__SECTIONS__", "".join(secs))
             .replace("__BUDGET__", f"{DEFAULT_BUDGET:,}").replace("__BOX__", str(BOX))
             .replace("__GENERATED__", datetime.now(KST).strftime("%Y-%m-%d %H:%M")))
+    if theme == "golden":
+        page = page.replace("</style></head>\n<body>", "</style>" + GOLDEN_THEME + '</head>\n<body>\n  <div class="rb"></div>', 1)
     out = results_dir() / "scenario" / out_name
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding="utf-8")
