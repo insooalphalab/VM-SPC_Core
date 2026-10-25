@@ -118,7 +118,8 @@ python vm_spc/pipeline.py                                          # 챔피언-�
 | 오늘의 주요 뉴스 (시범) | `python reports/news_digest.py [--date YYYY-MM-DD]` | 수동, 원문 문장 그대로 뽑음 → `results/reports/news_digest.md` |
 | 텔레그램 수집 · 파싱 | `python reports/run.py` · `tg_login.py`(첫 로그인, 사용자가 직접) | 매일. 채널: butler_works · ked_epic_ai(리포트), aicorporateanalysisdeepdive(뉴스), shmstory(시황), darthacking(거래소 조치), easobi(심리, 표시 안 함) |
 | 후보 승률표 | `python research/build_winrate_table.py` | 몇 달에 한 번(약 15분), 승률 · R · 수익 배수 |
-| 수급 · 프로그램 · 신용 · 공매도 | `python stock_track/collect_investor_detail.py` · `collect_program.py` · `collect_credit.py` [`--validation` · `--screen`] · `collect_market_investor.py` · `collect_short.py`(공매도 · 대차, 2016–) | 검증용 791종목만(전 종목은 하지 않음). 투자자 일별도 `--validation --since=20160101`로 2016–까지 |
+| 수급 · 프로그램 · 신용 · 공매도 | `python stock_track/collect_investor_detail.py` · `collect_program.py` · `collect_credit.py` [`--validation` · `--screen`] · `collect_market_investor.py` · `collect_short.py`(공매도 · 대차, 2016–, `--update` = 이어 붙이기) | 검증용 791종목만(전 종목은 하지 않음). 투자자 일별도 `--validation --since=20160101`로 2016–까지 |
+| 실전 기록 (9.355) | `python research/track_stock_combo.py --date <월말>` · 인자 없이 = 결과 채우기 | 허브 hub_month가 실행, 리포트 반영 없음. 종목 합성 피하기 · 9.325 합집합 · 9.332 칸 → `results/track_stock_combo.json` |
 | ETF 순위 / 종목 추적 | `python etf_rank/run.py` · `python stock_track/run.py` | 수동, 화면 제외(9.12 · 9.7) |
 | 바스켓 후보 스캔 | `python core/v2_etf_scanner.py [--limit 60]` | 결과는 검토 후 직접 옮김 |
 
@@ -127,12 +128,12 @@ python vm_spc/pipeline.py                                          # 챔피언-�
 | 주제 (기록 파일) | 대표 스크립트 (`python research/…`) | 절 |
 |---|---|---|
 | ETF 예측 · 도구 (01) | `forward_horizons.py` · `fetch_long_history.py` · `validate_dart_events.py` | 9.1–9.24 |
-| 패턴 · 레벨 · 지표 (02) | `validate_box.py` · `validate_levels.py` · `validate_patterns.py` · `validate_base_patterns.py` · `validate_reversal5.py` · `validate_rsi_corr.py` | 9.18–9.30 · 9.110–9.193 일부 · 9.230 · 9.232 |
+| 패턴 · 레벨 · 지표 (02) | `validate_box.py` · `validate_levels.py` · `validate_patterns.py` · `validate_base_patterns.py` · `validate_ichimoku.py` · `validate_fib_doe.py` · `validate_elliott_doe.py` · `validate_mfi.py` | 9.18–9.30 · 9.110–9.193 일부 · 9.230 · 9.232 · 9.311–9.317 · 9.346 · 9.347 |
 | 가짜 이탈 (03) | `validate_stops.py` · `validate_fail_*.py` · `validate_recover_sector.py`(대량 복귀일) · `robust_eval.py`(주 몰림 보정) · `validate_entry_order.py` · `validate_squeeze_t2_pbr.py` · `validate_fail_volume_doe.py` | 9.31–9.51 · 9.92–9.107 · 9.119–9.218 일부 |
 | 돌파 (04) | `validate_breakout_edge.py` · `validate_trend_principles.py` · `validate_breakout_exits.py` · `validate_spring_breakout.py` · `validate_position_sizing.py` · `validate_squeeze_escape.py` | 9.52–9.78 · 9.111–9.146 · 9.212–9.217 일부 |
-| 장세 · 섹터 (05) | `validate_regime.py` · `validate_regime_gmm.py` · `reclassify_recent.py` · `validate_sector_basis.py` · `validate_sector_cycle.py` · `validate_sector_power.py` | 9.36–9.40 · 9.84–9.91 · 9.135–9.142 · 9.226–9.229 |
+| 장세 · 섹터 (05) | `validate_regime.py` · `validate_regime_gmm.py` · `reclassify_recent.py` · `validate_sector_power.py` · `validate_hub_themes2.py` · `validate_hub_quarter.py` · `validate_cross_section2.py` · `validate_credit_adr_trend.py` · `validate_risk_flow.py` | 9.36–9.40 · 9.84–9.91 · 9.135–9.142 · 9.226–9.229 · 9.277–9.310 · 9.343–9.349 · 9.353 |
 | 보유 판단 (06) | `validate_holding_regime.py` · `validate_hold_valuation.py` · `validate_exit_rules.py` · `validate_box_top_hold.py` · `validate_box_top_ma20gap.py` · `validate_gap_time.py` | 9.80–9.97 · 9.128–9.130 · 9.181–9.183 · 9.219–9.225 · 9.231 · 9.233 · 9.234–9.237 |
-| 수급 · 외부 자료 (07) | `validate_flow_cusum.py` · `validate_holding_flows.py` · `validate_stock_reports.py` · `validate_target_gap.py` | 9.15 · 9.21–9.26 · 9.82 · 9.98–9.106 · 9.194 · 9.242–9.245 |
+| 수급 · 외부 자료 (07) | `validate_flow_cusum.py` · `validate_stock_reports.py` · `validate_flow_scan*.py` · `validate_avoid_flags.py` · `validate_wide_cross.py` · `validate_macro_flow.py` · `validate_foreign_view.py` · `validate_spot_futures.py` · `validate_checklist_combo.py` · `validate_stock_combo.py` · `validate_foreign_hold_bond.py` | 9.15 · 9.21–9.26 · 9.82 · 9.98–9.106 · 9.194 · 9.242–9.245 · 9.318–9.340 · 9.342 · 9.345 · 9.350–9.352 · 9.354–9.356 |
 | 평소 횡보 · 하락장 대안 (08) | `validate_new_swing.py` · `validate_gap_strategy.py` · `validate_mesh_breakout_doe.py` · `validate_kosdaq_surge.py` | 9.154–9.160 · 9.184–9.192 · 9.239–9.241 |
 
 ## 폴더

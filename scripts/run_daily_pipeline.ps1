@@ -87,21 +87,50 @@ function Run-Step($label, $relScriptPath, $extraArgs = @()) {
 
 $env:PYTHONIOENCODING = "utf-8"
 
-$rc1 = Run-Step "STAGE1-3 vm_predict (forecast model)"    "vm_predict\v2_run.py"
+# 휴장일 건너뛰기(2026-10-15 사용자 요청) — VM-Hub가 KIS에서 받아 두는 휴장일 달력(2_kr_market\kr_calendar.py)을 읽는다.
+# 형식 {"days": {"YYYY-MM-DD": true/false(개장 여부)}, "updated": ...}. 오늘이 false면 금요일 주간 수집까지 모두 건너뛰고 끝낸다.
+# 파일이 없거나 오늘 날짜가 없으면(달력이 오래됨) 예전처럼 그대로 돌린다 — 휴장일에 한 번 더 도는 것보다 개장일을 놓치는 게 더 나쁘다.
+$calFile = "C:\Users\USER\Desktop\New toy\VM-Hub\exchange\2_kr_market\kr_calendar.json"
+$today = Get-Date -Format "yyyy-MM-dd"
+$isOpen = $null
+if (Test-Path $calFile) {
+    try {
+        $cal = Get-Content $calFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $prop = $cal.days.PSObject.Properties[$today]
+        if ($null -ne $prop) { $isOpen = [bool]$prop.Value }
+    } catch {
+        Write-Utf8Line "휴장일 달력 읽기 실패 — 그대로 진행: $($_.Exception.Message)"
+    }
+}
+if ($isOpen -eq $false) {
+    Write-Utf8Line "SKIP — $today 휴장일(VM-Hub kr_calendar.json) $(Get-Date -Format o)"
+    exit 0
+}
+if ($null -eq $isOpen) {
+    Write-Utf8Line "휴장일 달력에 $today 없음(파일 없음 또는 오래됨) — 그대로 진행"
+}
+
+# 2026-10-10 VM-Hub와 수집 나눔: 바스켓 일봉 · 프로그램매매 · 섹터 ETF 일봉 · 오늘의 후보 · 박스권 페이지는 VM-Hub\scripts\hub_pm.ps1(평일 16:00)이
+# 이 폴더 스크립트를 실행해 먼저 받고 만든다 — 여기서는 그 데이터를 읽기만(같은 일봉을 두 번 받지 않게, 사용자 결정). 되돌리려면 --no-fetch 를 빼고 아래 # 를 지운다.
+$rc1 = Run-Step "STAGE1-3 vm_predict (forecast model)"    "vm_predict\v2_run.py" @("--no-fetch")
 $rc2 = Run-Step "PAIR-SPC (representative stock corr.)"   "pair_spc\run_pair_spc.py"
 # DART 재무·공시(최근 2년) + 바스켓 PER/PBR 상태 — 인덱스 카드가 읽으므로 vm_spc(인덱스 생성)보다 먼저.
 $rcD = Run-Step "DART financials + valuation"             "dart_events\collect.py" @("--recent")
 # 리포트 요약(텔레그램 공개 채널) 새 글 → 섹터 리포트 흐름(배경 자료) — 인덱스 맨 아래 접힌 한 줄이 이 요약을 읽으므로 인덱스보다 먼저.
-$rcR = Run-Step "analyst reports (reference)"             "reports\run.py"
+# 2026-10-10 VM-Hub 이관: 텔레그램 수집 · 표는 VM-Hub\5_news가 한다(data\_reports는 그쪽으로 가는 정션, 로그인 세션도 그쪽). 다시 켜려면 아래 줄의 # 제거.
+# $rcR = Run-Step "analyst reports (reference)"             "reports\run.py"
+$rcR = 0
 $rc3 = Run-Step "vm_spc champion-challenger + index"       "vm_spc\pipeline.py"
 # 오늘의 후보 200종목 프로그램매매 증분(승률 모형의 이탈일 프로그램 z, 9.79) — 실패해도 후보 페이지는 평균값으로 계산
-$rcG = Run-Step "program trading (screen set, daily)"     "stock_track\collect_program.py" @("--screen")
+# $rcG = Run-Step "program trading (screen set, daily)"     "stock_track\collect_program.py" @("--screen")   # VM-Hub 16:00이 실행
 # 섹터 ETF 일봉 증분(오늘의 후보 "섹터 동반 돌파" 칩, 9.137) — 매핑된 ETF 약 90개, 1분 안팎. 실패해도 후보 페이지는 칩만 빠짐
-$rcE = Run-Step "sector ETF bars (daily)"                 "scenario\sector_map.py" @("--bars")
+# $rcE = Run-Step "sector ETF bars (daily)"                 "scenario\sector_map.py" @("--bars")   # VM-Hub 16:00이 실행
 # 오늘의 후보: 코스피 시총 상위 200에서 현재 장세 전략표(scenario/screen.py PLAYBOOK)에 맞는 규칙 충족 종목
-$rcC = Run-Step "screen candidates (KOSPI 200)"          "scenario\screen.py"
+# $rcC = Run-Step "screen candidates (KOSPI 200)"          "scenario\screen.py"   # VM-Hub 16:00이 실행
+$rcC = 0
 # 박스권 손절·수량 페이지(scenario_targets.json 종목, 수급 증분 갱신 포함) — 오늘의 후보가 기록한 대량 복귀일(mass_days.json, 9.152)을 읽으므로 그 뒤
-$rcS = Run-Step "scenario risk page"                      "scenario\render_risk.py"
+# $rcS = Run-Step "scenario risk page"                      "scenario\render_risk.py"   # VM-Hub 16:00이 실행
+$rcS = 0
 
 Write-Utf8Line "`nALL DONE: vm_predict=$rc1 pair_spc=$rc2 dart=$rcD reports=$rcR vm_spc=$rc3 scenario=$rcS screen=$rcC"
 
@@ -126,7 +155,10 @@ if (Test-Path "G:\") {
 # 앞 3단계 중 하나라도 실패했으면 텔레그램 메시지 맨 위에 경고를 붙인다(그래도 전송은 한다 —
 # 뭐가 됐는지 안 된 건지 아는 게 아무 소식 없는 것보다 낫다).
 $runStatus = if (($rc1 -eq 0) -and ($rc2 -eq 0) -and ($rcD -eq 0) -and ($rcR -eq 0) -and ($rc3 -eq 0) -and ($rcS -eq 0) -and ($rcC -eq 0)) { "ok" } else { "warn" }
-$rc4 = Run-Step "notify_telegram" "vm_spc\notify_telegram.py" @("--run-status", $runStatus)
+# 텔레그램 전송은 VM-Hub가 맡는다(2026-10-10 사용자 결정 "원래 보내던거는 없애고 허브에서 보내는거만") —
+# 아침 08:00 · 마감 16:00 리포트는 VM-Hub\scripts\hub_am.ps1 · hub_pm.ps1. 다시 켜려면 아래 줄 맨 앞 # 를 지운다.
+# $rc4 = Run-Step "notify_telegram" "vm_spc\notify_telegram.py" @("--run-status", $runStatus)
+$rc4 = 0
 
 # 금요일만(급하지 않은 수집은 모두 여기로): 검증용 약 790종목 프로그램매매·신용잔고 증분(한 번 호출에 30일치라 주 1회로 충분, 약 30분) — 알림 뒤에 돌려 지연 없게.
 # 관심 종목·오늘의 후보는 위 페이지 단계가 매일 갱신한다.
@@ -137,7 +169,9 @@ if ((Get-Date).DayOfWeek -eq [DayOfWeek]::Friday) {
     $rcF = Run-Step "DART financials (validation set, weekly)" "dart_events\collect.py" @("--validation")
     # 화면엔 안 쓰지만 수급 재검증 · 최근경향 연 1회 재판정용(9.82 · 9.99 · 9.84) — 센서 191종목 투자자별 증분 + 코스피 시장 투자자별(2015~ 다시 받음), 몇 분
     $rcI = Run-Step "investor detail (sensor set, weekly)"     "stock_track\collect_investor_detail.py"
-    $rcM = Run-Step "market investor flows (KOSPI, weekly)"    "stock_track\collect_market_investor.py"
+    # 2026-10-15 VM-Hub hub_pm.ps1(16:00)이 매일 실행 — 같은 데이터는 한 곳에서만 받음. 다시 켜려면 아래 줄 맨 앞 # 를 지운다.
+    # $rcM = Run-Step "market investor flows (KOSPI, weekly)"    "stock_track\collect_market_investor.py"
+    $rcM = 0
     # 종목 → 섹터 매핑 다시 만들기(ETF 구성종목 KIS 재조회, 약 2분) — ETF 기준(총액 최대 ETF) · 섹터 기준(거래소 업종)
     $rcX = Run-Step "sector map (ETF holdings, weekly)"        "scenario\sector_map.py" @("--refresh")
 }

@@ -31,6 +31,7 @@ from v2_cusum import cusum
 from v2_signals import kalman_features
 from v2_datastore import load_bars
 from box_rules import BOX, EXIT_MA, FAIL_RECOVER, MAX_HOLD, RETEST_WITHIN, t2_flags
+from trend_lines import chart_lines, line_val
 
 TARGETS = _ROOT / "scenario_targets.json"
 TARGETS_EXAMPLE = _ROOT / "scenario_targets.example.json"
@@ -668,6 +669,20 @@ def svg_chart(bars: pd.DataFrame, pl: list[dict], ctl: dict, cid: str) -> str:
         pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(m50) if v == v)
         parts.append(f'<polyline points="{pts}" class="lv-ma50" fill="none"/>')
         labels.append([y(m50[-1]), f"30일선 {m50[-1]:,.0f}", "lv-t"])
+    # 참고 선(9.310 · 9.311): 상승 추세선 · 가장 가까운 수평 지지 — 방향 근거는 없어(검증 아님) 판단 문구 없이 선만
+    tl = chart_lines(*(bars[k].to_numpy(float) for k in ("high", "low", "close")))
+    off = len(bars) - n
+    if tl["trend"]:
+        a, ya, b, yb, _ = tl["trend"]
+        s = max(a, off)
+        ys = line_val(a, ya, b, yb, s)
+        parts.append(f'<line x1="{x(s - off):.1f}" x2="{x(b - off):.1f}" y1="{y(ys):.1f}" y2="{y(yb):.1f}" class="lv-tr" clip-path="url(#{cid})"/>')
+        if lo <= yb <= hi:
+            labels.append([y(yb), f"추세 {yb:,.0f}", "lv-t c-tr"])
+    S = tl["support"]
+    if S and lo <= S <= hi and all(abs(S / v - 1) > 0.015 for v in (H, M, L)):
+        parts.append(f'<line x1="{padl}" x2="{W - padr}" y1="{y(S):.1f}" y2="{y(S):.1f}" class="lv-sp"/>')
+        labels.append([y(S), f"지지 {S:,.0f}", "lv-t c-tr"])
     labels.sort(key=lambda t: t[0])                 # 가격 라벨이 겹치지 않게 위에서부터 최소 12px 간격
     for i in range(1, len(labels)):
         labels[i][0] = max(labels[i][0], labels[i - 1][0] + 12)
@@ -1272,7 +1287,8 @@ def stock_section(code: str, name: str, bars: pd.DataFrame, pooled: dict, first:
       <div class="facts">{top_facts}</div>
       {svg_chart(bars, pl_chart, ctl, f"clip{code}")}
       <div class="legend"><span><i class="lg-c"></i>칼만 추세</span><span><i class="lg-b"></i>관리선 ±{BAND:.0f}σ</span>
-        <span><i class="lg-d"></i>관리선 밖</span><span><i class="lg-box"></i>박스</span><span><i class="lg-v"></i>거래량 2배↑</span></div>
+        <span><i class="lg-d"></i>관리선 밖</span><span><i class="lg-box"></i>박스</span><span><i class="lg-v"></i>거래량 2배↑</span>
+        <span><i class="lg-tr"></i>추세선 · 지지(참고)</span></div>
       <div class="facts ctl">
         <div><span class="k">관리선</span><span class="v2">{z_txt}</span></div>
         <div><span class="k">내일 평소 범위</span><span class="v">{ctl['next_lo']:,.0f} ~ {ctl['next_hi']:,.0f}</span></div>
@@ -1341,6 +1357,9 @@ PAGE = r"""<!DOCTYPE html>
                   padding:6px 8px; font-size:0.95rem; text-align:right; }
   .tabs { display:flex; gap:6px; overflow-x:auto; margin-bottom:12px; }
   .lv-ma50 { stroke:var(--acc); stroke-width:1.4; stroke-dasharray:4 3; }
+  .lv-tr { stroke:#c4b5fd; stroke-width:1.3; opacity:.8; }
+  .lv-sp { stroke:#c4b5fd; stroke-width:1; stroke-dasharray:2 3; opacity:.7; }
+  .legend .lg-tr { border-top:2px solid #c4b5fd; }
   .holdsum { border:1px solid var(--line); background:var(--card); border-radius:12px; padding:10px 12px; margin-bottom:8px; font-size:0.85rem; }
   .holdsum .hs-h { color:var(--dim); font-size:0.75rem; margin-bottom:4px; }
   .holdsum ul { margin:0; padding-left:16px; } .holdsum li { margin:2px 0; } .holdsum b { margin-right:6px; }
@@ -1409,6 +1428,7 @@ PAGE = r"""<!DOCTYPE html>
   details.fold th:first-child, details.fold td:first-child { text-align:left; }
   details.fold ul { margin:0; padding-left:16px; } details.fold p { margin:6px 0; line-height:1.6; }
   .chart .lv-t { fill:var(--mut); font-size:11px; } .chart .ax { fill:var(--faint); font-size:10px; }
+  .chart .lv-t.c-tr { fill:#c4b5fd; }
   .plans { display:grid; grid-template-columns:1fr; gap:0 12px; }
   @media (min-width:640px) { .plans { grid-template-columns:1fr 1fr; } .facts { grid-template-columns:1fr 1fr 1fr 1fr; } }
   .plan.active { border-color:var(--warn); }
