@@ -42,7 +42,6 @@ import logging
 import sys
 from datetime import datetime
 
-import numpy as np
 import pandas as pd
 
 from kis_client import RateLimitedCaller

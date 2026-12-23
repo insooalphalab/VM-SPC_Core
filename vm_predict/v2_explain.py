@@ -37,7 +37,7 @@ from v2_config import Params, get_basket
 from v2_cusum import cusum, rolling_innovation
 from v2_datastore import load_bars
 from v2_hotelling import hotelling_t2
-from v2_signals import T2_FEATURE_KEYS, kalman_features, vm_scores
+from v2_signals import kalman_features, vm_scores
 
 
 def explain_breadth(basket: dict, vm: dict, breadth_df: pd.DataFrame, p: Params, d: pd.Timestamp) -> None:

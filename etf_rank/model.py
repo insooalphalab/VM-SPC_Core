@@ -19,7 +19,6 @@ from v2_datastore import load_bars
 from v2_signals import kalman_features
 from vm_spc.models.ridge_baseline import fit_ridge, predict_proba_ridge
 
-from stock_track.data import load_benchmark
 from stock_track.model import HORIZONS, TRAIN_DAYS, horizon_splits
 from stock_track.validation import pooled_gate
 
