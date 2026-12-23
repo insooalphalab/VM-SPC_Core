@@ -1260,7 +1260,9 @@ def stock_section(code: str, name: str, bars: pd.DataFrame, pooled: dict, first:
     comp = (f'<span class="c-warn">&#9889; 응축 {cs["streak"]}일째{" · 하락장 → 아래로 풀리기 쉬움" if bear else ""}</span>'
             if cs and cs["compressed"] else '<span class="sub">응축 아님</span>')
     gd, meta = guide(bars, st, pl, ctl, cs, co, fl, vr, hold, code)
-    SUMMARY.append({"code": code, "name": name, "date": f"{bars.index[-1]:%Y-%m-%d}", **meta})
+    SUMMARY.append({"code": code, "name": name, "date": f"{bars.index[-1]:%Y-%m-%d}", **meta,
+                    "card": {"box": [float(L), float(H)], "pos": float(pos), "next_range": [ctl["next_lo"], ctl["next_hi"]],   # 허브 리포트가 읽는 숫자(화면 값과 같음)
+                             "per": co["per"], "loss": bool(co.get("loss")), "pbr": co["pbr"], "pbr_pct": co["pbr_pct"]}})
     if hold:                                               # 보유 = 지금 상태만: 시나리오 카드·선 대신 현재 위치 숫자
         cv = bars["close"].to_numpy(float)
         comp_ = trend_components(bars, code)
