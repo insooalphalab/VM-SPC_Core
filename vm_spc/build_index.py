@@ -113,8 +113,8 @@ def _compression(basket: dict) -> pd.DataFrame | None:
 
 
 def _load_report_summary() -> dict:
-    p = results_dir() / "reports" / "sector_summary.json"
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    from reports.sector import load_summary            # 오래된 요약이면 빈 값
+    return load_summary()
 
 
 def collect_rows() -> list[dict]:
@@ -405,10 +405,9 @@ __RANK_CARD__
 def _reference_section() -> str:
     """천천히 바뀌는 배경 자료(20거래일 누적 흐름) — 몇 주 동안 같은 내용이 메인 자리를 차지하지 않게 맨 아래 참고 한 줄로,
     언제 날짜 기준인지 함께 표시한다(검증이력 9.25)."""
-    p = results_dir() / "reports" / "sector_summary.json"
-    if not p.exists():
+    s = _load_report_summary()
+    if not s:
         return ""
-    s = json.loads(p.read_text(encoding="utf-8"))
     upd = s.get("updated", s["to"])
     return (f'<p class="ref">참고 · 섹터 리포트 흐름 <span class="ref-date">({upd[5:].replace("-", "/")} 업데이트)</span> '
             f'<a href="reports/sector_reports.html">보기 &rarr;</a></p>')

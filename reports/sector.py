@@ -13,14 +13,17 @@ for _p in (_ROOT, _ROOT / "core", _ROOT / "reports"):
     if str(_p) not in _sys.path:
         _sys.path.insert(0, str(_p))
 
+import json
+
 import numpy as np
 import pandas as pd
 
-from v2_config import data_dir, load_baskets
+from v2_config import data_dir, load_baskets, results_dir
 
 WINDOW = 20
 MIN_REPORTS = 5
 BENCH = "069500"
+STALE_DAYS = 7              # 요약이 기준일보다 이 이상 오래되면 쓰지 않음(2026-10-09부터 두 달 반 멈춘 값이 근거로 들어간 적이 있음)
 
 
 def sectors() -> dict[str, dict]:
@@ -36,6 +39,17 @@ def load_reports() -> pd.DataFrame:
     p = data_dir() / "_reports" / "reports.csv"
     df = pd.read_csv(p, dtype={"code": str}, parse_dates=["date"]) if p.exists() else pd.DataFrame()
     return df
+
+
+def load_summary(asof=None) -> dict:
+    """render.py 가 만든 sector_summary.json. 계산 기준일(to)이나 마지막 리포트 작성일(updated)이 asof(기본 오늘)보다 STALE_DAYS 넘게 오래되면 빈 값."""
+    p = results_dir() / "reports" / "sector_summary.json"
+    if not p.exists():
+        return {}
+    s = json.loads(p.read_text(encoding="utf-8"))
+    ref = pd.Timestamp(asof) if asof is not None else pd.Timestamp.now().normalize()
+    oldest = min(pd.Timestamp(s["to"]), pd.Timestamp(s.get("updated", s["to"])))
+    return s if (ref - oldest).days <= STALE_DAYS else {}
 
 
 def counts(reports: pd.DataFrame, cal: pd.DatetimeIndex) -> dict[str, pd.DataFrame]:

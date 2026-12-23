@@ -406,7 +406,7 @@ def basis_html(code: str, bars: pd.DataFrame, st: dict, hold: dict | None) -> st
         try:
             import screen as sc
             table = sc.winrate_table()
-            fns = (sc.breakout_first, sc.breakout_recent) if state == "상승장" else (sc.failure_entry, sc.failure_recent, sc.failure_wait)
+            fns = (sc.breakout_first, sc.breakout_recent) if state == "상승장" else (sc.failure_entry, sc.failure_recent)
             x = next((y for y in (f(bars, st) for f in fns) if y), None)
         except Exception as e:
             x, table = None, None
@@ -751,6 +751,7 @@ def plan_card(code: str, p: dict, pooled: dict, sigma: float, close: float, hold
 
 
 EVIDENCE_W = {"검증됨": 3.0, "유망": 2.0, "최근경향": 1.5, "약함": 1.0, "참고": 0.5}   # 검증 등급별 무게(통계 확률이 아니라 등급에 따른 판단값)
+BRIEF_STALE_DAYS = 4        # 시황 한 줄은 장세 기준일보다 이 이상 오래되면 뺌(주말 · 연휴 감안)
 SECTOR_NET_CUT = 0.2        # 섹터 애널리스트 순상향 ±20% 이상이면 방향 근거로 봄
 PANIC_DROP, PANIC_VOL = -0.05, 3.0   # 9.28 투매 정의
 MARKET_TREND_GRADE = "유망"   # 9.37 가설 1 새 표본 재현(차이 +0.44R [+0.06, +0.81])
@@ -794,6 +795,8 @@ def market_html(m: dict | None) -> str:
     cls = {"상승장": "up", "하락장": "dn"}.get(m["state"], "side")
     bp = results_dir() / "reports" / "market_brief.json"
     br = json.loads(bp.read_text(encoding="utf-8")) if bp.exists() else {}
+    if br.get("date") and (pd.Timestamp(m["date"]) - pd.Timestamp(br["date"][:10])).days > BRIEF_STALE_DAYS:
+        br = {}                                             # 갱신이 멈춘 옛 시황을 오늘 것처럼 보이지 않게(2026-12-24)
     brief = (f'<span class="mb">시황 · {br["date"][5:10].replace("-", "/")} {br["kind"]}: '
              f'<a href="{br["link"]}" target="_blank">{html.escape(br["title"])}</a></span>') if br.get("title") else ""
     return (f'<div class="market {cls}"><b>코스피 {m["state"]}</b> <span class="md">{m["days"]}일째</span>'
@@ -812,10 +815,8 @@ def kospi_uptrend(bars: pd.DataFrame) -> bool | None:
 
 def sector_net(code: str) -> tuple[str, float] | None:
     """종목이 속한 테마 대표 섹터의 20거래일 애널리스트 순상향(9.25). 여러 섹터면 리포트가 많은 쪽."""
-    p = results_dir() / "reports" / "sector_summary.json"
-    if not p.exists():
-        return None
-    secs = json.loads(p.read_text(encoding="utf-8")).get("sectors", {})
+    from sector import load_summary
+    secs = load_summary(MARKET.get("date")).get("sectors", {})      # 오래된 요약이면 빈 값 → 근거로 쓰지 않음
     best = None
     for b in load_baskets():
         if b["name"] in secs and any(x["code"] == code for x in b["sensors"]):
@@ -941,6 +942,18 @@ def fail_early_line(o, c, e: int, d: int, stop: float) -> str | None:
     return f"{k}일째 {m:+.1f}R · 손절 확률 {p:.0%} ({cmp}) · 손절선 지키며 보유"
 
 
+def _first_exit(idx: pd.DatetimeIndex, e: int, events: list[tuple[str, np.ndarray]], limit: int) -> dict:
+    """청산 사건 가운데 가장 먼저 일어난 것 하나 — 규칙상 거래는 거기서 끝난다. 같은 날이면 events 앞쪽(손절)이 먼저.
+    limit = 보유 기한(거래일). 돌려주는 값: act(화면 문구) · event · date · ago(그 뒤 지난 거래일, 0 = 오늘)."""
+    hits = [(int(np.argmax(m)), k, name) for k, (name, m) in enumerate(events) if m.any()]
+    if len(idx) - e > limit:
+        hits.append((limit, len(events), f"{limit}일 기한"))
+    if not hits:
+        return {"act": "보유", "event": None, "date": None, "ago": None}
+    i, _, name = min(hits)
+    return {"act": f"{name}({idx[e + i]:%m/%d}) → 정리", "event": name, "date": idx[e + i], "ago": len(idx) - 1 - (e + i)}
+
+
 def setup_track(bars: pd.DataFrame, buy_date) -> dict | None:
     """매수일 차트에서 셋업을 찾아 규칙대로 추적. 돌파(9.68 · 9.72): 신호일 종가 − 1ATR 손절, 종가 < 30일선, 최대 120일.
     가짜 이탈(9.18): 이탈~복귀 최저가 손절, 박스 상단 목표, 20일. 못 찾으면 None(일반 보유)."""
@@ -957,37 +970,20 @@ def setup_track(bars: pd.DataFrame, buy_date) -> dict | None:
     atr = pd.Series(tr).rolling(14).mean().to_numpy()
     ma50 = pd.Series(c).rolling(EXIT_MA).mean().to_numpy()
     n, d = len(c) - 1, len(c) - e
-    lo_ = lambda: l[e:].min() if d > 0 else np.inf
-    hi_ = lambda: h[e:].max() if d > 0 else -np.inf
     for t in range(e - 1, e - 4, -1):                       # 매수일 1~3일 전 첫 돌파
         if c[t] > Hs[t] and c[t - 1] <= Hs[t - 1]:
             stop = c[t] - atr[t]
-            below = c[e:] < ma50[e:]
-            if lo_() <= stop:
-                act = "손절선 닿음 → 정리"
-            elif below.any():
-                act = f"30일선 이탈({idx[e + int(np.argmax(below))]:%m/%d}) → 정리"
-            elif d > 120:
-                act = "120일 기한 → 정리"
-            else:
-                act = "보유"
-            return {"kind": "돌파", "sig": idx[t], "d": d, "act": act,
+            x = _first_exit(idx, e, [("손절선 닿음", l[e:] <= stop), ("30일선 이탈", c[e:] < ma50[e:])], 120)
+            return {"kind": "돌파", "sig": idx[t], "d": d, "limit": 120, "stop": float(stop), "target": None, **x,
                     "line": f"손절 {stop:,.0f} ({stop / c[n] - 1:+.1%}) · 30일선 {ma50[n]:,.0f} ({ma50[n] / c[n] - 1:+.1%}) · D+{d}"}
     for r in range(e - 1, e - 4, -1):                       # 매수일 1~3일 전 복귀
         for b in range(r - 1, r - FAIL_RECOVER - 1, -1):
             if c[b] < Ls[b] and all(c[k] <= Ls[b] for k in range(b, r)) and c[r] > Ls[b]:
                 stop, tgt = l[b:r + 1].min(), Hs[b]
-                if lo_() <= stop:
-                    act = "손절선 닿음 → 정리"
-                elif hi_() >= tgt:
-                    act = "목표 도달 → 정리"
-                elif d > MAX_HOLD:
-                    act = f"{MAX_HOLD}일 기한 → 정리"
-                else:
-                    act = "보유"
-                return {"kind": "가짜 이탈", "sig": idx[r], "d": d, "act": act,
+                x = _first_exit(idx, e, [("손절선 닿음", l[e:] <= stop), ("목표 도달", h[e:] >= tgt)], MAX_HOLD)
+                return {"kind": "가짜 이탈", "sig": idx[r], "d": d, "limit": MAX_HOLD, "stop": float(stop), "target": float(tgt), **x,
                         "line": f"손절 {stop:,.0f} ({stop / c[n] - 1:+.1%}) · 목표 {tgt:,.0f} ({tgt / c[n] - 1:+.1%}) · D+{d}/{MAX_HOLD}",
-                        "early": fail_early_line(o, c, e, d, stop) if act == "보유" else None}
+                        "early": fail_early_line(o, c, e, d, stop) if x["act"] == "보유" else None}
     return None
 
 
@@ -1015,8 +1011,9 @@ def pbr_band(code: str, bars: pd.DataFrame) -> float | None:
         return None
 
 
-def holding_view(code: str, bars: pd.DataFrame, hold: dict) -> tuple[str, list, str]:
-    """보유 종목: (머리 문구, 줄 목록, 등급). 오늘 새로 산다면 기준 — 평단 없음."""
+def holding_view(code: str, bars: pd.DataFrame, hold: dict) -> tuple[str, list, str, dict]:
+    """보유 종목: (머리 문구, 줄 목록, 등급, 자세한 값). 오늘 새로 산다면 기준 — 평단 없음.
+    등급은 추세 판단(verdict)의 등급이다 — 머리 문구가 셋업 추적(손절선 닿음 등)이면 그 문구의 등급이 아니다(자세한 값으로 구분)."""
     state = (MARKET.get("state") or {}).get("state")
     pc = xs_pct(trend_components(bars, code))
     lines, grade, verdict = [], "", "판단 없음"
@@ -1052,7 +1049,13 @@ def holding_view(code: str, bars: pd.DataFrame, hold: dict) -> tuple[str, list, 
                       f"{ab[0]:%m/%d} 이탈일 외인·기관 " + ("받아 줌 → 판 경우보다 이후 나음 (검증됨)" if ab[1] == "흡수" else "매도 → 받아 준 경우보다 이후 약함 (검증됨)")))
     if weak:
         lines.append(("info", "참고(약함): " + " · ".join(weak)))
-    return head, lines, grade
+    day = lambda t: f"{t:%Y-%m-%d}"
+    detail = {"rank": rank, "trend_verdict": verdict, "trend_grade": grade,
+              "track": {"kind": trk["kind"], "sig": day(trk["sig"]), "d": trk["d"], "limit": trk["limit"], "stop": trk["stop"], "target": trk["target"],
+                        "act": trk["act"], "event": trk["event"], "event_date": day(trk["date"]) if trk["date"] is not None else None,
+                        "event_ago": trk["ago"]} if trk else None,
+              "absorb": {"date": day(ab[0]), "side": ab[1], "grade": "검증됨"} if ab else None}
+    return head, lines, grade, detail
 
 
 def evidence(code: str, bars: pd.DataFrame, st: dict, fl: list, active: list) -> tuple[list, list]:
@@ -1137,9 +1140,9 @@ def guide(bars: pd.DataFrame, st: dict, pl: list[dict], ctl: dict, cs: dict | No
     lines = []
     sig = ctl["sigma"]
     zs_now = lambda stop: np.log(close / stop) / sig if sig > 0 and stop > 0 else np.nan
-    hold_grade = ""
+    hold_grade, detail = "", None
     if hold:
-        head, hl, hold_grade = holding_view(code, bars, hold)
+        head, hl, hold_grade, detail = holding_view(code, bars, hold)
         lines += hl
     elif active:
         a = active[0]
@@ -1201,7 +1204,7 @@ def guide(bars: pd.DataFrame, st: dict, pl: list[dict], ctl: dict, cs: dict | No
         else:
             items.append(f'<li class="g-{kind}"><span class="gi">{icon[kind]}</span>{html.escape(body)}</li>')
     meta = {"head": head, "verdict": hold_grade if hold else evidence_verdict(pro, con), "verified": bool(active and active[0].get("t2")),
-            "panic": any(t == "투매 당일" for t, _ in con), "active": bool(active), "hold": bool(hold)}
+            "panic": any(t == "투매 당일" for t, _ in con), "active": bool(active), "hold": bool(hold), "detail": detail}
     return (f'<div class="guide{" on" if active or hold else ""}"><div class="g-head">{html.escape(head)}</div>'
             f'<ul>{"".join(items)}</ul></div>'), meta
 
