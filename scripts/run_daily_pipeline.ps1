@@ -119,6 +119,7 @@ $rcD = Run-Step "DART financials + valuation"             "dart_events\collect.p
 # 리포트 요약(텔레그램 공개 채널) 새 글 → 섹터 리포트 흐름(배경 자료) — 인덱스 맨 아래 접힌 한 줄이 이 요약을 읽으므로 인덱스보다 먼저.
 # 2026-10-10 VM-Hub 이관: 텔레그램 수집 · 표는 VM-Hub\5_news가 한다(data\_reports는 그쪽으로 가는 정션, 로그인 세션도 그쪽). 다시 켜려면 아래 줄의 # 제거.
 # $rcR = Run-Step "analyst reports (reference)"             "reports\run.py"
+# 2026-12-24: 위 줄을 막으면서 섹터 요약(sector_summary.json) · 시황 한 줄(market_brief.json)도 10-10에 멈춰 있었음 → VM-Hub 16:00이 reportsender.py · market_brief.py만 실행
 $rcR = 0
 $rc3 = Run-Step "vm_spc champion-challenger + index"       "vm_spc\pipeline.py"
 # 오늘의 후보 200종목 프로그램매매 증분(승률 모형의 이탈일 프로그램 z, 9.79) — 실패해도 후보 페이지는 평균값으로 계산
