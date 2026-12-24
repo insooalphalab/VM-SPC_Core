@@ -1,0 +1,16 @@
+{
+  "docs": [
+    "README.md"
+  ],
+  "exclude": [
+    "results/**",
+    "data/**",
+    "logs/**",
+    "research/validate_ma_alignment.py"
+  ],
+  "ignore_paths": [
+    "streamlit/secrets.toml",
+    "2_kr_market"
+  ],
+  "tests": "python -X utf8 -m unittest discover -s tests"
+}

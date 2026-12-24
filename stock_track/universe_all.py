@@ -64,6 +64,12 @@ def validation_codes() -> list[str]:
     return sorted(codes)
 
 
+def screen_universe() -> list[tuple[str, str]]:
+    """오늘의 후보 모집단 — 검증용 종목(validation_codes, 약 790) 중 지금 상장된 보통주 (코드, 이름) — 검증 범위와 같게(2026-10-03 사용자 결정, 전에는 코스피 시총 상위 200)."""
+    names = {c: n for c, n, _ in all_common_stocks()}
+    return [(c, names[c]) for c in validation_codes() if c in names]
+
+
 if __name__ == "__main__":
     import sys
     sys.stdout.reconfigure(encoding="utf-8")

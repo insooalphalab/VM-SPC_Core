@@ -90,6 +90,91 @@ def _round_metrics(m: dict) -> dict:
     return {k: (_r(v) if isinstance(v, float) else v) for k, v in m.items()}
 
 
+def _walk_forward(labeled: pd.DataFrame, X_all: pd.DataFrame, y_all: np.ndarray, splits: list) -> tuple[pd.DataFrame, list[dict]]:
+    """폴드마다 학습 → 표본 밖 예측. (예측 전부, 폴드별 지표)."""
+    log.info("Walk-Forward %d folds 검증 중...", len(splits))
+    oos_parts, fold_rows = [], []
+    for k, (tr, te, meta) in enumerate(splits):
+        ridge = fit_ridge(X_all.iloc[tr], y_all[tr])
+        lgbm = fit_lgbm(X_all.iloc[tr], y_all[tr])
+        part = labeled.iloc[te][["date", "ticker_id", "y", "next_ret", "vm_score"]].copy()
+        part["fold"] = k + 1
+        part["p_legacy"] = predict_legacy(part["vm_score"])
+        part["p_baseline"] = predict_proba_ridge(ridge, X_all.iloc[te])
+        part["p_challenger"] = predict_proba_lgbm(lgbm, X_all.iloc[te])
+        oos_parts.append(part)
+        row = {"fold": k + 1, **meta, "n_train": int(len(tr)), "n_test": int(len(te))}
+        for m in MODELS:
+            fm = evaluation.compute_metrics(part["y"], part[f"p_{m}"], part["date"], with_ci=False)
+            row[m] = {"high_conf_precision": _r(fm["high_conf_precision"]), "n_s_core": fm["n_s_core"],
+                      "precision": _r(fm["precision"]), "n_s_base": fm["n_s_base"]}
+        fold_rows.append(row)
+    return pd.concat(oos_parts, ignore_index=True), fold_rows
+
+
+def _tomorrow_scenario(today: pd.DataFrame, p_base_t, p_chal_t, champion: str, label_mode: str, name_by_code: dict) -> list[dict]:
+    """최신 EOD 피처로 종목별 내일 확률 · 등급 — 챔피언 확률이 큰 순."""
+    scenario = []
+    for i, r in today.iterrows():
+        p_champ = {"BASELINE": p_base_t[i], "CHALLENGER": p_chal_t[i]}.get(champion)
+        if p_champ is None:
+            tier = None
+        elif p_champ >= evaluation.TIER2_THRESHOLD:
+            tier = "S_core"
+        elif p_champ > evaluation.TIER1_THRESHOLD:
+            tier = "S_base"
+        else:
+            tier = "none"
+        close = float(r["close"])
+        # line_up/down 은 "종가 대비 절대 등락률 기준선"이라 절대방향 모드에서만 의미가 있다 —
+        # 상대순위 모드는 그날 바스켓 내 상대적 우열이 기준이라 고정된 가격선이 없다.
+        line_up = round(close * (1 + labeling.DEADZONE_UP), 2) if label_mode == "absolute" else None
+        line_down = round(close * (1 + labeling.DEADZONE_DOWN), 2) if label_mode == "absolute" else None
+        scenario.append({
+            "code": r["ticker_id"], "name": name_by_code.get(r["ticker_id"], r["ticker_id"]),
+            "close": close,
+            "line_up": line_up,
+            "line_down": line_down,
+            "vm_score": _r(r["vm_score"]),
+            "legacy_signal": bool(predict_legacy([r["vm_score"]])[0]),
+            "p_baseline": _r(p_base_t[i]), "p_challenger": _r(p_chal_t[i]),
+            "p_champion": _r(p_champ), "tier": tier,
+            "features": {f: _r(r[f]) for f in FEATURE_COLS},
+        })
+    scenario.sort(key=lambda s: -(s["p_champion"] if s["p_champion"] is not None else s["vm_score"] or 0))
+    return scenario
+
+
+def _limitations(agg: dict) -> list[str]:
+    """화면에 붙이는 한계 안내."""
+    limitations = []
+    if not universe.is_point_in_time():
+        limitations.append(universe.SURVIVORSHIP_WARNING)
+    if agg["baseline"]["n_eval"] < MIN_EFFECTIVE_N:
+        limitations.append(f"OOS 유효표본 {agg['baseline']['n_eval']}건 — 명세 기준 N ≥ {MIN_EFFECTIVE_N} 미달.")
+    for m in ("baseline", "challenger"):
+        if agg[m]["n_s_core"] < 30:
+            limitations.append(f"{m} S_core 표본 {agg[m]['n_s_core']}건 — High-Conf Precision 추정이 불안정합니다.")
+    limitations.append("coint_z 는 ETF-ex-A 대신 타겟 ETF 자체 대비 롤링 OLS 스프레드입니다(전 종목 편입비중 미확보).")
+    return limitations
+
+
+def _config(label_mode: str) -> dict:
+    """결과 파일에 남기는 설정값."""
+    return {
+        "label_mode": label_mode,
+        "deadzone": [labeling.DEADZONE_DOWN, labeling.DEADZONE_UP] if label_mode == "absolute" else None,
+        "relative_rank": ({"top_frac": labeling.TOP_FRAC, "bot_frac": labeling.BOT_FRAC,
+                           "min_active": labeling.MIN_ACTIVE} if label_mode == "relative" else None),
+        "train_days": splitter.TRAIN_DAYS, "test_days": splitter.TEST_DAYS,
+        "embargo_days": splitter.EMBARGO_DAYS, "purge_days": splitter.PURGE_DAYS,
+        "tier1": evaluation.TIER1_THRESHOLD, "tier2": evaluation.TIER2_THRESHOLD,
+        "gate1": gate_decision.GATE1_THRESHOLD, "gate1_ci_lower_min": gate_decision.CI_LOWER_MIN,
+        "gate1_min_n_core": gate_decision.MIN_N_CORE, "gate2_margin": gate_decision.GATE2_MARGIN,
+        "n_boot": evaluation.N_BOOT, "legacy_threshold": LEGACY_THRESHOLD, "lgbm": LGBM_PARAMS,
+    }
+
+
 def run_eod_pipeline(basket: dict, p: Params | None = None, label_mode: str = "relative") -> dict | None:
     p = p or Params()
     if label_mode not in labeling.LABEL_MODES:
@@ -135,24 +220,7 @@ def run_eod_pipeline(basket: dict, p: Params | None = None, label_mode: str = "r
                   labeled["date"].nunique(), splitter.TRAIN_DAYS + splitter.EMBARGO_DAYS + 20)
         return None
 
-    log.info("Walk-Forward %d folds 검증 중...", len(splits))
-    oos_parts, fold_rows = [], []
-    for k, (tr, te, meta) in enumerate(splits):
-        ridge = fit_ridge(X_all.iloc[tr], y_all[tr])
-        lgbm = fit_lgbm(X_all.iloc[tr], y_all[tr])
-        part = labeled.iloc[te][["date", "ticker_id", "y", "next_ret", "vm_score"]].copy()
-        part["fold"] = k + 1
-        part["p_legacy"] = predict_legacy(part["vm_score"])
-        part["p_baseline"] = predict_proba_ridge(ridge, X_all.iloc[te])
-        part["p_challenger"] = predict_proba_lgbm(lgbm, X_all.iloc[te])
-        oos_parts.append(part)
-        row = {"fold": k + 1, **meta, "n_train": int(len(tr)), "n_test": int(len(te))}
-        for m in MODELS:
-            fm = evaluation.compute_metrics(part["y"], part[f"p_{m}"], part["date"], with_ci=False)
-            row[m] = {"high_conf_precision": _r(fm["high_conf_precision"]), "n_s_core": fm["n_s_core"],
-                      "precision": _r(fm["precision"]), "n_s_base": fm["n_s_base"]}
-        fold_rows.append(row)
-    oos = pd.concat(oos_parts, ignore_index=True)
+    oos, fold_rows = _walk_forward(labeled, X_all, y_all, splits)
 
     log.info("OOS 풀링 지표 + 날짜 클러스터 부트스트랩(B=%d) 계산 중...", evaluation.N_BOOT)
     agg = evaluation.aggregate_fold_metrics(oos, MODELS)
@@ -170,45 +238,7 @@ def run_eod_pipeline(basket: dict, p: Params | None = None, label_mode: str = "r
     X_today = _design_matrix(today, tickers)
     p_base_t = predict_proba_ridge(ridge_f, X_today)
     p_chal_t = predict_proba_lgbm(lgbm_f, X_today)
-    champion = decision["champion"]
-    scenario = []
-    for i, r in today.iterrows():
-        p_champ = {"BASELINE": p_base_t[i], "CHALLENGER": p_chal_t[i]}.get(champion)
-        if p_champ is None:
-            tier = None
-        elif p_champ >= evaluation.TIER2_THRESHOLD:
-            tier = "S_core"
-        elif p_champ > evaluation.TIER1_THRESHOLD:
-            tier = "S_base"
-        else:
-            tier = "none"
-        close = float(r["close"])
-        # line_up/down 은 "종가 대비 절대 등락률 기준선"이라 절대방향 모드에서만 의미가 있다 —
-        # 상대순위 모드는 그날 바스켓 내 상대적 우열이 기준이라 고정된 가격선이 없다.
-        line_up = round(close * (1 + labeling.DEADZONE_UP), 2) if label_mode == "absolute" else None
-        line_down = round(close * (1 + labeling.DEADZONE_DOWN), 2) if label_mode == "absolute" else None
-        scenario.append({
-            "code": r["ticker_id"], "name": name_by_code.get(r["ticker_id"], r["ticker_id"]),
-            "close": close,
-            "line_up": line_up,
-            "line_down": line_down,
-            "vm_score": _r(r["vm_score"]),
-            "legacy_signal": bool(predict_legacy([r["vm_score"]])[0]),
-            "p_baseline": _r(p_base_t[i]), "p_challenger": _r(p_chal_t[i]),
-            "p_champion": _r(p_champ), "tier": tier,
-            "features": {f: _r(r[f]) for f in FEATURE_COLS},
-        })
-    scenario.sort(key=lambda s: -(s["p_champion"] if s["p_champion"] is not None else s["vm_score"] or 0))
-
-    limitations = []
-    if not universe.is_point_in_time():
-        limitations.append(universe.SURVIVORSHIP_WARNING)
-    if agg["baseline"]["n_eval"] < MIN_EFFECTIVE_N:
-        limitations.append(f"OOS 유효표본 {agg['baseline']['n_eval']}건 — 명세 기준 N ≥ {MIN_EFFECTIVE_N} 미달.")
-    for m in ("baseline", "challenger"):
-        if agg[m]["n_s_core"] < 30:
-            limitations.append(f"{m} S_core 표본 {agg[m]['n_s_core']}건 — High-Conf Precision 추정이 불안정합니다.")
-    limitations.append("coint_z 는 ETF-ex-A 대신 타겟 ETF 자체 대비 롤링 OLS 스프레드입니다(전 종목 편입비중 미확보).")
+    scenario = _tomorrow_scenario(today, p_base_t, p_chal_t, decision["champion"], label_mode, name_by_code)
 
     payload = {
         "basket": basket["name"],
@@ -217,18 +247,7 @@ def run_eod_pipeline(basket: dict, p: Params | None = None, label_mode: str = "r
         "universe": {"tickers": [{"code": c, "name": name_by_code.get(c, c)} for c in tickers],
                      "point_in_time": universe.is_point_in_time()},
         "feature_labels": FEATURE_LABELS,
-        "config": {
-            "label_mode": label_mode,
-            "deadzone": [labeling.DEADZONE_DOWN, labeling.DEADZONE_UP] if label_mode == "absolute" else None,
-            "relative_rank": ({"top_frac": labeling.TOP_FRAC, "bot_frac": labeling.BOT_FRAC,
-                               "min_active": labeling.MIN_ACTIVE} if label_mode == "relative" else None),
-            "train_days": splitter.TRAIN_DAYS, "test_days": splitter.TEST_DAYS,
-            "embargo_days": splitter.EMBARGO_DAYS, "purge_days": splitter.PURGE_DAYS,
-            "tier1": evaluation.TIER1_THRESHOLD, "tier2": evaluation.TIER2_THRESHOLD,
-            "gate1": gate_decision.GATE1_THRESHOLD, "gate1_ci_lower_min": gate_decision.CI_LOWER_MIN,
-            "gate1_min_n_core": gate_decision.MIN_N_CORE, "gate2_margin": gate_decision.GATE2_MARGIN,
-            "n_boot": evaluation.N_BOOT, "legacy_threshold": LEGACY_THRESHOLD, "lgbm": LGBM_PARAMS,
-        },
+        "config": _config(label_mode),
         "sample": {"n_labeled": int(len(labeled)), "n_excluded": int(n_excluded),
                    "n_oos": int(len(oos)), "n_oos_days": int(oos["date"].nunique()),
                    "oos_start": oos["date"].min().strftime("%Y-%m-%d"),
@@ -244,7 +263,7 @@ def run_eod_pipeline(basket: dict, p: Params | None = None, label_mode: str = "r
                              pd.Timestamp(uniq[-1]).strftime("%Y-%m-%d")],
         },
         "scenario": scenario,
-        "limitations": limitations,
+        "limitations": _limitations(agg),
     }
     out_path = vm_spc_data_path(basket["name"], label_mode)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")

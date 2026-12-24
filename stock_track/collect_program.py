@@ -100,9 +100,8 @@ def main() -> int:
         from universe_all import validation_codes
         codes, start = validation_codes(), since or START
     elif "--screen" in sys.argv:                      # 오늘의 후보 모집단(검증용 약 790종목) — 매일 증분(승률 모형 9.79)
-        _sys.path.insert(0, str(_ROOT / "scenario"))
-        from screen import universe
-        codes, start = [c for c, _ in universe()], START
+        from universe_all import screen_universe
+        codes, start = [c for c, _ in screen_universe()], START
     elif "--all" in sys.argv:                         # 코스피·코스닥 전 종목(보통주), 최근 2년~ — 쓰지 않음
         _sys.path.insert(0, str(_ROOT / "stock_track"))
         from universe_all import all_common_stocks

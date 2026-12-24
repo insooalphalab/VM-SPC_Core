@@ -6,7 +6,7 @@
 #   1) vm_predict/v2_run.py   — Stage1(일봉 수집) → Stage2(Legacy/CUSUM/T²) → Stage3(VM 탭 렌더링)
 #   2) pair_spc/run_pair_spc.py — 대표종목 실증 + 공적분 SPC → PAIR-SPC 탭 렌더링
 #   2.5) dart_events/collect.py --recent — DART 최근 2년 재무·공시 + 바스켓 PER/PBR 상태(인덱스 카드용)
-#   2.7) reports/run.py — 텔레그램 리포트 요약 새 글 → 섹터 리포트 흐름(배경 자료, 인덱스 맨 아래)
+#   2.7) (텔레그램 수집 · 표는 VM-Hub 5_news, 섹터 리포트 흐름은 VM-Hub 16:00이 reports/render.py 실행)
 #   3) vm_spc/pipeline.py     — 챔피언-챌린저 Walk-Forward 재검증 → 탭 렌더링 → results/index.html 자동 갱신
 #   3.5) scenario/screen.py — 오늘의 후보: 코스피 시총 상위 200에서 장세별 전략표에 맞는 규칙 충족 종목(목록별 상위 5)
 #   3.6) scenario/render_risk.py — 박스권 손절·수량 페이지(scenario_targets.json 종목, 수급 증분 갱신) — 대량 복귀일 기록을 읽으므로 오늘의 후보 뒤
@@ -117,9 +117,8 @@ $rc2 = Run-Step "PAIR-SPC (representative stock corr.)"   "pair_spc\run_pair_spc
 # DART 재무·공시(최근 2년) + 바스켓 PER/PBR 상태 — 인덱스 카드가 읽으므로 vm_spc(인덱스 생성)보다 먼저.
 $rcD = Run-Step "DART financials + valuation"             "dart_events\collect.py" @("--recent")
 # 리포트 요약(텔레그램 공개 채널) 새 글 → 섹터 리포트 흐름(배경 자료) — 인덱스 맨 아래 접힌 한 줄이 이 요약을 읽으므로 인덱스보다 먼저.
-# 2026-10-10 VM-Hub 이관: 텔레그램 수집 · 표는 VM-Hub\5_news가 한다(data\_reports는 그쪽으로 가는 정션, 로그인 세션도 그쪽). 다시 켜려면 아래 줄의 # 제거.
-# $rcR = Run-Step "analyst reports (reference)"             "reports\run.py"
-# 2026-12-24: 위 줄을 막으면서 섹터 요약(sector_summary.json) · 시황 한 줄(market_brief.json)도 10-10에 멈춰 있었음 → VM-Hub 16:00이 reports\render.py · market_brief.py만 실행
+# 2026-10-10 VM-Hub 이관: 텔레그램 수집 · 표는 VM-Hub\5_news\reports가 한다(data\_reports는 그쪽으로 가는 정션, 로그인 세션도 그쪽). 이 폴더의 수집 코드는 2026-12-24 지움.
+# 2026-12-24: 수집을 옮기면서 섹터 요약(sector_summary.json) · 시황 한 줄(market_brief.json)도 10-10에 멈춰 있었음 → VM-Hub 16:00이 reports\render.py · market_brief.py만 실행
 $rcR = 0
 $rc3 = Run-Step "vm_spc champion-challenger + index"       "vm_spc\pipeline.py"
 # 오늘의 후보 200종목 프로그램매매 증분(승률 모형의 이탈일 프로그램 z, 9.79) — 실패해도 후보 페이지는 평균값으로 계산

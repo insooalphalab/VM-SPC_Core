@@ -18,7 +18,8 @@ BAR_COLS = ["open", "high", "low", "close", "volume"]
 
 
 def bars_path(basket_name: str, code: str) -> Path:
-    return data_dir() / basket_name / f"{code}.csv"
+    # KIS 해외 티커에는 주식 클래스 구분자 "/" 가 들어갈 수 있다(BRK/B) — 파일명에서만 "_" 로 바꾼다
+    return data_dir() / basket_name / f"{code.replace('/', '_')}.csv"
 
 
 def save_bars(basket_name: str, code: str, rows: list[dict], merge: bool = False) -> None:

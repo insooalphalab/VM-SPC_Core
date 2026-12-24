@@ -64,7 +64,7 @@ SPC(칼만 · CUSUM · Hotelling T²) 기법을 주가에 적용합니다. 평�
   최근 5일 안 완료 · 아직 유효 / 조건 전) 안에서 가짜 이탈은 손절 거리 짧은 순, 돌파는 승률 높은 순. 오른쪽 숫자 = 승률 · 기대값 R · ×수익 배수 · 평소 승률.
   칩 = 손절 −x% · 투매 n배 · 섹터 동반 돌파 · 실적 · 컵앤핸들 · 과열 · 상한가. 평소 날에는 아래 **관찰 카드**(응축 · T² / 응축 · 저평가 · 투매)를 이유가 보이는 차트와 함께 표시.
   얕은 이탈(3.5% 미만) · 거래소 조치 종목은 뺌. 탭은 자바스크립트 없이 동작. 디자인 시범 테마(색 토큰 · Archivo / Noto Sans KR / IBM Plex Mono 글꼴)는 이 페이지에만 적용.
-- **`results/research_md/날짜/채널.md`**: 리서치 채널 3곳(버틀러 · Epic AI · AI 리서치 딥다이브) 원문을 날짜별 Markdown으로, 최근 60일.
+- 리서치 채널 원문(날짜별 Markdown)은 2026-10-10부터 VM-Hub `5_news` 폴더의 `results\research_md`에 쌓인다.
 - 관심 종목 찬성 · 반대 근거에 외국인 · 프로그램 CUSUM 경보는 넣지 않음(9.21 재판정 · 9.268 · 9.272) — 상태 칸 표시만.
 
 ## 빠른 시작
@@ -91,7 +91,7 @@ python vm_spc/pipeline.py                                          # 챔피언-�
 1. `vm_predict/v2_run.py`: 일봉 증분 수집 → 연산 → 대시보드
 2. `pair_spc/run_pair_spc.py`: 대표종목 공적분 SPC
 3. `dart_events/collect.py --recent`: DART 최근 2년 재무 · 공시 + PER/PBR
-4. `reports/run.py`: 텔레그램 6개 채널 새 글 → 리포트 표 · 종목 뉴스 · 시황 한 줄 · 거래소 조치 · 섹터 리포트 흐름 · 날짜별 원문 Markdown
+4. (텔레그램 수집은 2026-10-10부터 VM-Hub 5_news가 한다. 여기서는 그 표를 읽어 `reports/render.py` 섹터 리포트 흐름 · `reports/market_brief.py` 시황 한 줄만 만들며, VM-Hub 16:00이 실행)
 5. `vm_spc/pipeline.py`: 챔피언-챌린저 → `index.html`
 6. `stock_track/collect_program.py --screen` → `scenario/sector_map.py --bars`(섹터 ETF 일봉) → `scenario/screen.py`: 오늘의 후보(대량 복귀일 기록)
    → `scenario/render_risk.py`: 보유 · 관심 페이지(목록 종목 수급 · 신용 증분 포함, 대량 복귀일 기록을 읽음)
@@ -115,8 +115,7 @@ python vm_spc/pipeline.py                                          # 챔피언-�
 | DART | `python dart_events/collect.py --recent` · `--validation` · `valuation.py` · `growth.py` · `collect_extra.py --retire --cbdetail --fullfs`(검증용, 수동) | 9.17 · 9.78 · 9.242–9.245 |
 | 보유 · 관심 페이지 | `python scenario/render_risk.py [종목코드 ...] [--no-fetch]` | 매일 |
 | 오늘의 후보 | `python scenario/screen.py [--no-fetch]` | 매일, 전략표 = `PLAYBOOK` |
-| 오늘의 주요 뉴스 (시범) | `python reports/news_digest.py [--date YYYY-MM-DD]` | 수동, 원문 문장 그대로 뽑음 → `results/reports/news_digest.md` |
-| 텔레그램 수집 · 파싱 | `python reports/run.py` · `tg_login.py`(첫 로그인, 사용자가 직접) | 매일. 채널: butler_works · ked_epic_ai(리포트), aicorporateanalysisdeepdive(뉴스), shmstory(시황), darthacking(거래소 조치), easobi(심리, 표시 안 함) |
+| 섹터 리포트 흐름 · 시황 한 줄 | `python reports/render.py` · `reports/market_brief.py` | VM-Hub 16:00이 실행. 원문 수집은 `..\VM-Hub\5_news\reports` |
 | 후보 승률표 | `python research/build_winrate_table.py` | 몇 달에 한 번(약 15분), 승률 · R · 수익 배수 |
 | 수급 · 프로그램 · 신용 · 공매도 | `python stock_track/collect_investor_detail.py` · `collect_program.py` · `collect_credit.py` [`--validation` · `--screen`] · `collect_market_investor.py` · `collect_short.py`(공매도 · 대차, 2016–, `--update` = 이어 붙이기) | 검증용 791종목만(전 종목은 하지 않음). 투자자 일별도 `--validation --since=20160101`로 2016–까지 |
 | 실전 기록 (9.355) | `python research/track_stock_combo.py --date <월말>` · 인자 없이 = 결과 채우기 | 허브 hub_month가 실행, 리포트 반영 없음. 종목 합성 피하기 · 9.325 합집합 · 9.332 칸 → `results/track_stock_combo.json` |
@@ -144,10 +143,11 @@ vm_predict/   예측모델: 수집 → 연산 → 대시보드, 괴리율 · 응
 vm_spc/       챔피언-챌린저(Walk-Forward + 게이트), index.html, 텔레그램
 pair_spc/     대표종목 실증 + 공적분 SPC
 dart_events/  DART 재무 · 공시 수집, PER/PBR 상태, 실적 성장
-scenario/     보유 · 관심 페이지, 오늘의 후보(screen.py), 박스 규칙 · T² 판정(box_rules.py — 검증과 화면이 같이 씀), 종목 → 섹터 매핑(sector_map.py)
+scenario/     보유 · 관심 페이지(render_risk + 자료 risk_data · 판단 risk_judge · 칸 risk_view · 틀 risk_page), 오늘의 후보(screen + 규칙 finders · 관찰 screen_watch · 머리말 screen_view),
+              박스 규칙 · T² 판정(box_rules.py — 검증과 화면이 같이 씀), 종목 → 섹터 매핑(sector_map.py)
 stock_track/  수급 · 프로그램 · 신용 · 시장 투자자별 수집, 검증용 종목 목록(universe_all.py)
 etf_rank/     섹터 ETF 순위(수동, 화면 제외)
-reports/      텔레그램 6개 채널 수집 · 리포트/뉴스 파싱 · 시황 한 줄 · 거래소 조치 · 섹터 리포트 흐름
+reports/      텔레그램 표 읽기(parse · sector) · 섹터 리포트 흐름 · 시황 한 줄 · 거래소 조치(원문 수집은 VM-Hub 5_news)
 research/     검증 스크립트(재현용)
 docs/검증/    실험 기록(주제별 파일 8개, 번호 9.x 유지) + 목록.csv(한 줄 목록 · 재판정 일정)
 scripts/      매일 자동 실행(VBS + PowerShell)

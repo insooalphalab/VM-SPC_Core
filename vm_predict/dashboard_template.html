@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>__TITLE__</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min/plotly.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<style>
+  body { background:#0f172a; color:#e2e8f0; }
+  .card { background:#1e293b; border:1px solid #334155; border-radius:0.75rem; }
+  details > summary { cursor: pointer; list-style: none; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before { content: '▸ '; }
+  details[open] > summary::before { content: '▾ '; }
+  .hint { border-bottom: 1px dotted #64748b; cursor: help; }
+</style>
+</head>
+<body class="p-4 md:p-6">
+  <header class="card p-4 mb-4">
+    <h1 class="text-xl font-bold text-white mb-1">VM-SPC Core</h1>
+    __HEADER_HTML__
+    __CHAMP_SUMMARY_HTML__
+    <details class="mt-3 text-xs text-slate-400">
+      <summary class="text-cyan-400 font-medium cursor-pointer">예측모델(Legacy) 세부 지표 · 일일 리포트 · 읽는 법</summary>
+      <div class="mt-2">
+        __SENSORS_HTML__
+        __HIGHLIGHTS_HTML__
+        __REPORT_HTML__
+        <p class="mt-3 pl-1">Panel 1만 <span class="text-slate-200">사전 예측</span>입니다 — 오늘 breadth로 아직
+          안 온 내일(T+1) 방향을 추정합니다. Panel 2&ndash;4는 <span class="text-slate-200">사후 탐지</span>입니다 —
+          "내일 어떻게 될지"가 아니라 "이미 진행되던 이탈이 이 시점에 확인됐다"는 뒤늦은 진단이라, 알람 난 날이
+          실제 변곡점이 아니라 며칠~몇 주 전 이탈이 누적돼 드러난 시점입니다.</p>
+      </div>
+    </details>
+  </header>
+
+  __TAB_BUTTONS_HTML__
+
+  <div id="tab-content-vm" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <section class="card p-4">
+      <h2 class="text-sm font-semibold text-slate-300 mb-1">내일(T+1) 예측</h2>
+      <div id="today-prediction" class="rounded-lg border border-cyan-500/40 bg-cyan-500/10 p-3 mb-3"></div>
+      <p class="text-xs text-slate-400 italic">&rarr; __INTERP_CM__</p>
+      <details class="mt-2 text-xs text-slate-400">
+        <summary class="text-cyan-400 cursor-pointer">과거 예측이 얼마나 맞았는지 숫자로 보기</summary>
+        <div class="mt-2">__CM_HTML__</div>
+      </details>
+      __RANK_LINE_HTML__
+    </section>
+
+    <section class="card p-4">
+      <h2 class="text-sm font-semibold text-slate-300 mb-3">가격 흐름 이상 탐지
+        <span class="text-slate-500 font-normal hint" title="칼만필터 평활선 + CUSUM 관리도">(탐지)</span></h2>
+      <div id="chart-target" style="height:380px;"></div>
+      <p class="text-xs text-slate-400 mt-2 italic">&rarr; __INTERP_TARGET__</p>
+    </section>
+
+    <section class="card p-4">
+      <h2 class="text-sm font-semibold text-slate-300 mb-3">센서 종목 전체 이상 탐지
+        <span class="text-slate-500 font-normal hint" title="Top N Breadth 듀얼 CUSUM 관리도">(탐지)</span></h2>
+      <div style="height:380px;"><canvas id="chart-breadth-cusum"></canvas></div>
+      <p class="text-xs text-slate-400 mt-2 italic">&rarr; __INTERP_BREADTH__</p>
+    </section>
+
+    <section class="card p-4">
+      <h2 class="text-sm font-semibold text-slate-300 mb-3">신호 간 상관관계 이상 탐지
+        <span class="text-slate-500 font-normal hint" title="Hotelling's T&sup2; 이상치 스코어">(탐지)</span></h2>
+      <div style="height:380px;"><canvas id="chart-t2"></canvas></div>
+      <p class="text-xs text-slate-400 mt-2 italic">&rarr; __INTERP_T2__</p>
+    </section>
+  </div>
+
+  <div id="tab-content-pair" class="hidden">
+    __PAIR_TAB_CONTENT__
+  </div>
+
+  <div id="tab-content-champ" class="hidden">
+    __CHAMP_TAB_CONTENT__
+  </div>
+
+
+  <p class="text-xs text-slate-600 mt-4">V1(5대시그널 스코어카드)의 칼만필터·신호 계산을 그대로 이어받아 실제로 쓰는 도구입니다.
+    반도체 FAB 공정관리(FDC)의 SPC 관리도(CUSUM·Hotelling's T&sup2;) 기법에서 착안해 설계했습니다.</p>
+
+  <script id="v2-data" type="application/json">__V2_DATA_JSON__</script>
+  <script>
+    const DATA = JSON.parse(document.getElementById('v2-data').textContent);
+
+    // ── 탭 전환 (예측모델 / 대표종목 상관관계 / 챔피언-챌린저) ───────────────
+    // 숨겨진 div 안에서는 차트 크기를 못 재므로, 각 탭 차트는 처음 열 때 한 번만 그린다.
+    const TABS = ['vm', 'pair', 'champ'];
+    const tabRendered = { vm: true };
+    const tabRenderers = { pair: () => renderPairTab(), champ: () => renderChampTab() };
+    function showTab(name) {
+      for (const t of TABS) {
+        document.getElementById(`tab-content-${t}`)?.classList.toggle('hidden', name !== t);
+        const btn = document.getElementById(`tab-btn-${t}`);
+        if (btn) { btn.classList.toggle('bg-cyan-600', name === t); btn.classList.toggle('bg-slate-700', name !== t); }
+      }
+      if (!tabRendered[name]) { tabRenderers[name]?.(); tabRendered[name] = true; }
+    }
+    for (const t of TABS) document.getElementById(`tab-btn-${t}`)?.addEventListener('click', () => showTab(t));
+
+    // ── Panel 1: 오늘 기준 실시간 예측 카드 ───────────────────────────
+    (function () {
+      const br = DATA.breadth_series, cm = DATA.confusion_matrix, p = DATA.params;
+      let i = br.dates.length - 1;
+      while (i >= 0 && br.breadth[i] === null) i--;
+      const el = document.getElementById('today-prediction');
+      if (i < 0 || !el) { if (el) el.innerHTML = '<div class="text-xs text-slate-400">breadth 미확정 — 예측 불가</div>'; return; }
+      const val = br.breadth[i], date = br.dates[i];
+      const predUp = val >= p.breadth_threshold;
+      const npv = (cm.tn + cm.fn) ? cm.tn / (cm.tn + cm.fn) : null;
+      const baseRate = predUp ? cm.precision : npv;
+      const usual = cm.base_rate === null ? null : (predUp ? cm.base_rate : 1 - cm.base_rate);
+      const pct = x => x === null || x === undefined ? 'N/A' : `${(x * 100).toFixed(1)}%`;
+      const pp = x => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%p`;
+      // 괴리율 보정(검증 통과 시에만 존재): 이 ETF의 같은 방향 적중률 + 전 ETF 합산 괴리율 효과
+      const ex = DATA.etf_extras && DATA.etf_extras.date === date ? DATA.etf_extras : null;
+      const pr = ex && ex.pred_up === predUp ? ex.premium : null;
+      const hitRate = pr ? pr.hit_rate : baseRate;
+      const prLine = pr ? `
+        <div class="text-xs text-slate-400 mt-1">괴리율 ${pr.dprt > 0 ? '+' : ''}${pr.dprt}%
+          (${pr.dz < 0 ? '평소보다 할인' : '평소보다 프리미엄'}) &middot;
+          <span class="${pr.state === '동의' ? 'text-emerald-400' : pr.state === '반대' ? 'text-amber-400' : 'text-slate-400'}">예측과 ${pr.state === '중립' ? '무관(중립)' : pr.state === '동의' ? '같은 방향' : '반대 방향'}</span>
+        </div>` : '';
+      const basis = `
+        <details class="mt-1"><summary class="text-[11px] text-slate-500 cursor-pointer">근거 보기</summary>
+          <div class="text-[11px] text-slate-500 mt-1">
+            이 ETF를 과거에 ${predUp ? '상승' : '하락'}으로 예측했던 날의 적중률은 ${pct(baseRate)}입니다.
+            ${pr ? `여기에 39개 ETF 전체에서 확인된 괴리율 효과(${pr.state} ${pp(pr.adjust)})를 더했습니다.
+            ETF 하나만 조건별로 쪼개면 표본이 약 40일이라 우연 변동이 효과보다 커서, 효과 크기는 전체 합산으로만 추정합니다.
+            괴리율(시장가-NAV)은 다음 날 0 쪽으로 되돌아가는 경향이 있어 할인이면 상승 예측에, 프리미엄이면 하락 예측에 유리합니다.` : ''}
+            '평소 ${pct(usual)}'는 예측과 상관없이 다음 날 ${predUp ? '오른' : '내린'} 날의 비율입니다 — 확률이 이 값보다 얼마나 높은지가 실제 예측 실력입니다.
+          </div>
+        </details>`;
+      const rl = ex && ex.pred_up === predUp && ex.reliability ? ex.reliability : null;
+      const rlLine = rl ? `<div class="text-xs mt-1 ${rl.grade === '높음' ? 'text-emerald-400' : rl.grade === '낮음' ? 'text-amber-400' : 'text-slate-400'}">
+          예측 신뢰도 ${rl.grade}${rl.reasons.length ? ' — ' + rl.reasons.join(', ') : ''}</div>` : '';
+      el.innerHTML = `
+        <div class="text-xs text-slate-400">${date} 기준 breadth ${val.toFixed(3)} (임계 ${p.breadth_threshold})</div>
+        <div class="text-lg font-bold mt-1 ${predUp ? 'text-emerald-400' : 'text-slate-300'} hint"
+          title="과거 같은 조건으로 예측했던 사례들의 실제 적중 비율 — 보정된 모형 확률 아님">
+          내일(T+1) 예측: ${predUp ? '상승' : '하락'} &middot; 확률 ${pct(hitRate)}
+          <span class="text-sm font-normal text-slate-400">(평소 ${pct(usual)})</span>
+        </div>${prLine}${rlLine}${basis}`;
+    })();
+
+    // ── 3개 시계열 패널(Panel 2~4) 날짜축 통일 — 분기(1/4/7/10월) 시작점에만 눈금 ──
+    const QUARTER_MONTHS = new Set([1, 4, 7, 10]);
+    const MONTH_NAME = { 1: 'Jan', 4: 'Apr', 7: 'Jul', 10: 'Oct' };
+    function isQuarterStart(dates, i) {
+      const month = +dates[i].slice(5, 7);
+      if (!QUARTER_MONTHS.has(month)) return false;
+      const prevMonth = i > 0 ? +dates[i - 1].slice(5, 7) : null;
+      return prevMonth !== month;
+    }
+    function quarterLabel(dates, i) {
+      return `${MONTH_NAME[+dates[i].slice(5, 7)]} ${dates[i].slice(0, 4)}`;
+    }
+    function quarterScaleX(dates) {
+      return {
+        ticks: {
+          color: '#94a3b8', autoSkip: false, maxRotation: 0,
+          callback: (value, index, ticks) => quarterLabel(dates, ticks[index].value),
+        },
+        afterBuildTicks: axis => {
+          axis.ticks = dates.map((_, i) => i).filter(i => isQuarterStart(dates, i)).map(i => ({ value: i }));
+        },
+        grid: { color: '#334155' },
+      };
+    }
+
+    // ── Panel 2: Plotly 캔들스틱 + 칼만 평활선 + CUSUM 마커 ──────────────
+    (function () {
+      const t = DATA.target_series;
+      const idx = new Map(t.dates.map((d, i) => [d, i]));
+      const markerY = (dates, arr, mul) => dates.map(d => {
+        const i = idx.get(d);
+        return i === undefined ? null : arr[i] * mul;
+      });
+      const candle = {
+        x: t.dates, open: t.open, high: t.high, low: t.low, close: t.close,
+        type: 'candlestick', name: DATA.basket.target.name, xhoverformat: '%Y/%m/%d',
+        increasing: { line: { color: '#10b981' } }, decreasing: { line: { color: '#64748b' } },
+      };
+      const level = {
+        x: t.dates, y: t.kalman_level, type: 'scatter', mode: 'lines', xhoverformat: '%Y/%m/%d',
+        name: '칼만 평활선', line: { color: '#06b6d4', width: 1.5 },
+      };
+      const up = {
+        x: t.cusum_alarm_up_dates, y: markerY(t.cusum_alarm_up_dates, t.high, 1.02), xhoverformat: '%Y/%m/%d',
+        type: 'scatter', mode: 'markers', name: 'Regime Shift Up',
+        marker: { symbol: 'triangle-up', size: 11, color: '#ef4444' },
+      };
+      const down = {
+        x: t.cusum_alarm_down_dates, y: markerY(t.cusum_alarm_down_dates, t.low, 0.98), xhoverformat: '%Y/%m/%d',
+        type: 'scatter', mode: 'markers', name: 'Trend Break Down',
+        marker: { symbol: 'triangle-down', size: 11, color: '#3b82f6' },
+      };
+      Plotly.newPlot('chart-target', [candle, level, up, down], {
+        paper_bgcolor: '#1e293b', plot_bgcolor: '#1e293b',
+        font: { color: '#cbd5e1', size: 11 },
+        margin: { t: 10, l: 50, r: 10, b: 30 },
+        legend: { orientation: 'h', y: 1.15 },
+        xaxis: { gridcolor: '#334155', rangeslider: { visible: false }, dtick: 'M3', tickformat: '%b %Y',
+                hoverformat: '%Y/%m/%d' },
+        yaxis: { gridcolor: '#334155' },
+      }, { responsive: true, displayModeBar: false });
+    })();
+
+    // ── Panel 3: Chart.js breadth 듀얼 CUSUM ─────────────────────────
+    (function () {
+      const b = DATA.breadth_series;
+      const h = DATA.params.cusum_h;
+      new Chart(document.getElementById('chart-breadth-cusum'), {
+        type: 'line',
+        data: {
+          labels: b.dates,
+          datasets: [
+            {
+              label: 'C+ (상향 누적합)', data: b.cusum_pos, borderColor: '#a855f7',
+              pointRadius: 0, borderWidth: 1.5,
+              segment: { borderColor: ctx => ctx.p1.parsed.y >= h ? '#ef4444' : '#a855f7' },
+            },
+            {
+              label: 'C− (하향 누적합)', data: b.cusum_neg, borderColor: '#06b6d4',
+              pointRadius: 0, borderWidth: 1.5,
+              segment: { borderColor: ctx => ctx.p1.parsed.y <= -h ? '#3b82f6' : '#06b6d4' },
+            },
+            {
+              label: `+h (${h}σ)`, data: b.dates.map(() => h), borderColor: '#ef4444',
+              borderDash: [6, 4], pointRadius: 0, borderWidth: 1,
+            },
+            {
+              label: `−h (${h}σ)`, data: b.dates.map(() => -h), borderColor: '#3b82f6',
+              borderDash: [6, 4], pointRadius: 0, borderWidth: 1,
+            },
+          ],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: quarterScaleX(b.dates),
+            y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+          },
+          plugins: { legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 10 } } } },
+        },
+      });
+    })();
+
+    // ── Panel 4: Chart.js T² 바 차트 + UCL ───────────────────────────
+    (function () {
+      const s = DATA.t2_series;
+      const ucl = s.ucl;
+      new Chart(document.getElementById('chart-t2'), {
+        data: {
+          labels: s.dates,
+          datasets: [
+            {
+              type: 'bar', label: 'T²', data: s.t2,
+              backgroundColor: s.t2.map(v => v !== null && v > ucl ? '#ef4444' : '#06b6d4'),
+              borderWidth: 0,
+            },
+            {
+              type: 'line', label: `UCL (α=${DATA.params.t2_alpha})`, data: s.dates.map(() => ucl),
+              borderColor: '#f59e0b', borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5,
+            },
+          ],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: quarterScaleX(s.dates),
+            y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } },
+          },
+          plugins: { legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 10 } } } },
+        },
+      });
+    })();
+
+    // ── PAIR 탭: 대표종목 A vs ETF-ex-A 가격궤적 + SPC Z-Score 관리도 ──────
+    function renderPairTab() {
+      const pr = DATA.pair && DATA.pair.result;
+      if (!pr) return;
+      const s = pr.series;
+
+      // 가격궤적: 단위가 다른 두 시계열(종목가 vs ex-self 지수)을 첫 유효일=100 기준으로 리베이스해 비교
+      const firstA = s.price_a.find(v => v !== null);
+      const firstB = s.index_exa.find(v => v !== null);
+      const rebA = s.price_a.map(v => v === null || !firstA ? null : (v / firstA) * 100);
+      const rebB = s.index_exa.map(v => v === null || !firstB ? null : (v / firstB) * 100);
+      Plotly.newPlot('pair-chart-price', [
+        { x: s.dates, y: rebA, type: 'scatter', mode: 'lines', name: `${pr.representative.name}(리베이스)`,
+          line: { color: '#06b6d4', width: 1.5 }, xhoverformat: '%Y/%m/%d' },
+        { x: s.dates, y: rebB, type: 'scatter', mode: 'lines', name: 'ETF-ex-A(리베이스)',
+          line: { color: '#f59e0b', width: 1.5 }, xhoverformat: '%Y/%m/%d' },
+      ], {
+        paper_bgcolor: '#1e293b', plot_bgcolor: '#1e293b', font: { color: '#cbd5e1', size: 11 },
+        margin: { t: 10, l: 50, r: 10, b: 30 }, legend: { orientation: 'h', y: 1.15 },
+        xaxis: { gridcolor: '#334155', dtick: 'M3', tickformat: '%b %Y', hoverformat: '%Y/%m/%d' },
+        yaxis: { gridcolor: '#334155', title: '시작일=100' },
+      }, { responsive: true, displayModeBar: false });
+
+      // SPC Z-Score 관리도: 히스테리시스로 확정된 상태(state)를 배경 음영으로 표시
+      const th = pr.params.spc_z_threshold;
+      new Chart(document.getElementById('pair-chart-z'), {
+        data: {
+          labels: s.dates,
+          datasets: [
+            {
+              type: 'line', label: 'Z-Score', data: s.z, borderWidth: 1.5, pointRadius: 0,
+              borderColor: s.state.map(st => st === 'alert_up' ? '#ef4444' : st === 'alert_down' ? '#3b82f6' : '#06b6d4'),
+              segment: {
+                borderColor: ctx => {
+                  const st = s.state[ctx.p1.parsedX];
+                  return st === 'alert_up' ? '#ef4444' : st === 'alert_down' ? '#3b82f6' : '#06b6d4';
+                },
+              },
+            },
+            { type: 'line', label: `+${th}σ`, data: s.dates.map(() => th), borderColor: '#ef4444',
+              borderDash: [6, 4], pointRadius: 0, borderWidth: 1 },
+            { type: 'line', label: `-${th}σ`, data: s.dates.map(() => -th), borderColor: '#3b82f6',
+              borderDash: [6, 4], pointRadius: 0, borderWidth: 1 },
+          ],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          scales: { x: quarterScaleX(s.dates), y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } } },
+          plugins: { legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 10 } } } },
+        },
+      });
+    }
+
+    // ── 챔피언-챌린저 탭: fold별 High-Conf Precision + 변수기여도 ───────────
+    function renderChampTab() {
+      const c = DATA.vm_spc;
+      if (!c) return;
+      const gate1 = c.config.gate1;
+      const pctOrNull = v => v === null || v === undefined ? null : v * 100;
+      new Chart(document.getElementById('champ-chart-folds'), {
+        data: {
+          labels: c.folds.map(f => `F${f.fold} ${f.test_start.slice(2, 7)}~${f.test_end.slice(2, 7)}`),
+          datasets: [
+            { type: 'bar', label: 'Baseline (Ridge)', data: c.folds.map(f => pctOrNull(f.baseline.high_conf_precision)),
+              backgroundColor: '#06b6d4' },
+            { type: 'bar', label: 'Challenger (LGBM)', data: c.folds.map(f => pctOrNull(f.challenger.high_conf_precision)),
+              backgroundColor: '#a855f7' },
+            { type: 'line', label: `Gate 1 (${(gate1 * 100).toFixed(0)}%)`, data: c.folds.map(() => gate1 * 100),
+              borderColor: '#f59e0b', borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5 },
+          ],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#334155' } },
+            // fold 표본이 작아 0%·100%가 실제로 나온다(실측 확인됨) — 축을 좁게 고정하면 그 값이
+            // 잘려서 다른 값과 구분이 안 간다. 0~100% 전체를 항상 보여준다.
+            y: { min: 0, max: 100, ticks: { color: '#94a3b8', callback: v => v + '%' }, grid: { color: '#334155' } },
+          },
+          plugins: {
+            legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 10 } } },
+            tooltip: { callbacks: { afterLabel: ctx => {
+              const f = c.folds[ctx.dataIndex];
+              const m = ctx.datasetIndex === 0 ? f.baseline : ctx.datasetIndex === 1 ? f.challenger : null;
+              return m ? `S_core ${m.n_s_core}건` : '';
+            } } },
+          },
+        },
+      });
+
+      const labels = c.feature_labels;
+      const feats = Object.keys(labels);
+      const barOpts = (xTitle) => ({
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' },
+               title: { display: true, text: xTitle, color: '#94a3b8', font: { size: 10 } } },
+          y: { ticks: { color: '#cbd5e1' }, grid: { display: false } },
+        },
+        plugins: { legend: { display: false } },
+      });
+      const coef = feats.map(f => c.contributions.ridge_std_coef[f]);
+      new Chart(document.getElementById('champ-chart-ridge'), {
+        type: 'bar',
+        data: { labels: feats.map(f => labels[f]),
+                datasets: [{ data: coef, backgroundColor: coef.map(v => v >= 0 ? '#10b981' : '#ef4444') }] },
+        options: barOpts('표준화 계수 (1σ당 로그오즈, +는 상승 쪽)'),
+      });
+      const g = c.contributions.lgbm_gain_share;
+      new Chart(document.getElementById('champ-chart-lgbm'), {
+        type: 'bar',
+        data: { labels: [...feats.map(f => labels[f]), '종목 ID(통제)'],
+                datasets: [{ data: [...feats.map(f => g[f] * 100), g._ticker * 100],
+                             backgroundColor: [...feats.map(() => '#a855f7'), '#475569'] }] },
+        options: barOpts('split gain 비중 (%)'),
+      });
+    }
+  </script>
+</body>
+</html>
