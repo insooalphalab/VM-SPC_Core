@@ -8,6 +8,5 @@ T+1/T+5/T+10/T+20 네 기간으로 추정한다.
   data.py        기준 지수(KOSPI200/KOSDAQ150)·소속 시장·ETF 내 종목 비중
   model.py       피처(종목 통계 5 + ETF·지수 흐름 5)·초과수익 라벨·기간별 Walk-Forward(Ridge)
   validation.py  기간별 전 바스켓 합산 게이트(블록 부트스트랩, 1/바스켓 수 가중) → Active/HOLD
-  render.py      대시보드 "종목 추적" 탭 HTML
   run.py         진입점
 """

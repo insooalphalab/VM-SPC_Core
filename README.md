@@ -1,7 +1,7 @@
 # VM-SPC Core
 
 국내 섹터 ETF 39개와 구성종목을 매일 장 마감 후 분석하는 **의사결정 보조 도구**입니다. 반도체 공정의 가상계측(VM)과
-SPC(칼만 · CUSUM · Hotelling T²) 기법을 주가에 적용합니다. 평일 16:30에 자동으로 돌고, 결과를 텔레그램과 구글 드라이브로 받습니다.
+SPC(칼만 · CUSUM · Hotelling T²) 기법을 주가에 적용합니다. 매일 계산은 자동으로 돌고, 텔레그램 리포트는 옆 폴더 VM-Hub가 이 결과를 읽어 보냅니다. 결과는 구글 드라이브에도 복사합니다.
 자동 주문은 없고, 진입 여부는 사람이 판단합니다.
 
 ## 이 도구가 알려주는 것
@@ -59,7 +59,7 @@ SPC(칼만 · CUSUM · Hotelling T²) 기법을 주가에 적용합니다. 평�
     가짜 이탈: 손절 · 박스 상단 · 20일)을 추적하고, 가짜 이탈은 1–3일째 손절 확률을 표시. 탭 위쪽은 현재 상태 숫자(30 · 60일선, 추세 순위, 52주 고가, 5일선)와 30일선 차트.
   - **관심**: 오늘의 후보와 같은 매수 규칙(상승장 RS 70 돌파 / 횡보 · 하락장 대량 복귀일 가짜 이탈), 근거 점수(검증됨 3 · 유망 2 · 최근경향 1.5 · 약함 1 · 참고 0.5), 탭 노란 점 = 오늘 매수 신호.
   - **참고 자료(트래커)**: 탭 맨 아래 접힌 칸 — 리포트 60일 목록, 최근 5분기 실적(YoY · QoQ · 이익률), 90일 자본 정책 공시, 수급 20 · 60일 누적, PER/PBR 5년 범위. 판단에 쓰지 않음.
-- **`results/scenario/screen.html`**: **오늘의 후보** — 코스피 시총 상위 200에서 지금 장세 전략표(`scenario/screen.py` PLAYBOOK)에 맞는 종목.
+- **`results/scenario/screen.html`**: **오늘의 후보** — 검증용 약 790종목에서 지금 장세 전략표(`scenario/finders.py` PLAYBOOK)에 맞는 종목.
   상승장 = RS 70 돌파, 하락장 = 대량 복귀일 가짜 이탈(응축 종목 제외), 횡보·전환 = 대량 복귀일 가짜 이탈(관찰). 시점별 목록(오늘 종가로 완료 → 내일 시가 /
   최근 5일 안 완료 · 아직 유효 / 조건 전) 안에서 가짜 이탈은 손절 거리 짧은 순, 돌파는 승률 높은 순. 오른쪽 숫자 = 승률 · 기대값 R · ×수익 배수 · 평소 승률.
   칩 = 손절 −x% · 투매 n배 · 섹터 동반 돌파 · 실적 · 컵앤핸들 · 과열 · 상한가. 평소 날에는 아래 **관찰 카드**(응축 · T² / 응축 · 저평가 · 투매)를 이유가 보이는 차트와 함께 표시.
@@ -86,24 +86,22 @@ python vm_spc/pipeline.py                                          # 챔피언-�
 ## 매일 자동 실행
 
 작업 스케줄러 "VM-SPC Core 일일 업데이트"가 평일 16:30에 `scripts/run_daily_pipeline_hidden.vbs` → `run_daily_pipeline.ps1`을
-실행합니다(PC가 꺼져 있었으면 켜질 때 따라잡음). 약 15분, 로그는 `logs/pipeline_*.log`에 30일 보관.
+실행합니다(PC가 꺼져 있었으면 켜질 때 따라잡음). 로그는 `logs/pipeline_*.log`에 30일 보관.
 
-1. `vm_predict/v2_run.py`: 일봉 증분 수집 → 연산 → 대시보드
+1. `vm_predict/v2_run.py --no-fetch`: 연산 → 대시보드(일봉은 VM-Hub가 16:00에 받아 둠)
 2. `pair_spc/run_pair_spc.py`: 대표종목 공적분 SPC
 3. `dart_events/collect.py --recent`: DART 최근 2년 재무 · 공시 + PER/PBR
 4. (텔레그램 수집은 2026-10-10부터 VM-Hub 5_news가 한다. 여기서는 그 표를 읽어 `reports/render.py` 섹터 리포트 흐름 · `reports/market_brief.py` 시황 한 줄만 만들며, VM-Hub 16:00이 실행)
 5. `vm_spc/pipeline.py`: 챔피언-챌린저 → `index.html`
-6. `stock_track/collect_program.py --screen` → `scenario/sector_map.py --bars`(섹터 ETF 일봉) → `scenario/screen.py`: 오늘의 후보(대량 복귀일 기록)
+6. (VM-Hub 16:00이 실행) `stock_track/collect_program.py --screen` → `scenario/sector_map.py --bars`(섹터 ETF 일봉) → `scenario/screen.py`: 오늘의 후보(대량 복귀일 기록)
    → `scenario/render_risk.py`: 보유 · 관심 페이지(목록 종목 수급 · 신용 증분 포함, 대량 복귀일 기록을 읽음)
 7. `results/` → `G:\내 드라이브\VM-SPC_Core` 미러링, `basket_watchlist.json` · `scenario_targets.json` 백업
-8. `vm_spc/notify_telegram.py`: ① ETF 요약 + `index.html` ② 보유 · 관심 요약 + `risk_scenarios.html` ③ 오늘의 후보 + `screen.html`
-   (③에 평소 날 관찰 한 줄 👀, 실패 시 5 · 15초 뒤 재시도, 같은 거래일은 생략, 앞 단계 실패 시 경고)
-9. 금요일만(급하지 않은 수집): 검증용 791종목 프로그램매매 · 신용잔고 · DART 분기 재무, 센서 191종목 투자자별 수급, 코스피 시장 투자자별 수급, 종목 → 섹터 매핑(ETF 구성종목)
+8. 텔레그램은 2026-10-10부터 여기서 보내지 않습니다(VM-Hub 08:00 · 16:30 리포트로 통합).
+9. 금요일만(급하지 않은 수집): 검증용 791종목 프로그램매매 · 신용잔고 · DART 분기 재무, 센서 191종목 투자자별 수급, 종목 → 섹터 매핑(ETF 구성종목)
 
 주의:
 - 스케줄러는 PowerShell을 VBScript로 창 없이 띄웁니다. `powershell -WindowStyle Hidden`은 창이 보이고, 클릭하면 프로세스가 멈춥니다.
 - `run_daily_pipeline.ps1`은 **UTF-8 BOM 포함**으로 저장해야 합니다. 없으면 PowerShell 5.1이 한글 경로를 깨뜨립니다.
-- 텔레그램 확인만: `python vm_spc/notify_telegram.py --dry-run`, 강제 재전송: `--force`, 빠진 묶음만: `--only etf|stock|screen`.
 
 ## 도구별 실행
 
@@ -114,7 +112,7 @@ python vm_spc/pipeline.py                                          # 챔피언-�
 | PAIR-SPC | `python pair_spc/run_pair_spc.py` | 매일 |
 | DART | `python dart_events/collect.py --recent` · `--validation` · `valuation.py` · `growth.py` · `collect_extra.py --retire --cbdetail --fullfs`(검증용, 수동) | 9.17 · 9.78 · 9.242–9.245 |
 | 보유 · 관심 페이지 | `python scenario/render_risk.py [종목코드 ...] [--no-fetch]` | 매일 |
-| 오늘의 후보 | `python scenario/screen.py [--no-fetch]` | 매일, 전략표 = `PLAYBOOK` |
+| 오늘의 후보 | `python scenario/screen.py [--no-fetch]` | 매일, 전략표 = `scenario/finders.py`의 `PLAYBOOK` |
 | 섹터 리포트 흐름 · 시황 한 줄 | `python reports/render.py` · `reports/market_brief.py` | VM-Hub 16:00이 실행. 원문 수집은 `..\VM-Hub\5_news\reports` |
 | 후보 승률표 | `python research/build_winrate_table.py` | 몇 달에 한 번(약 15분), 승률 · R · 수익 배수 |
 | 수급 · 프로그램 · 신용 · 공매도 | `python stock_track/collect_investor_detail.py` · `collect_program.py` · `collect_credit.py` [`--validation` · `--screen`] · `collect_market_investor.py` · `collect_short.py`(공매도 · 대차, 2016–, `--update` = 이어 붙이기) | 검증용 791종목만(전 종목은 하지 않음). 투자자 일별도 `--validation --since=20160101`로 2016–까지 |
@@ -151,6 +149,7 @@ reports/      텔레그램 표 읽기(parse · sector) · 섹터 리포트 흐�
 research/     검증 스크립트(재현용)
 docs/검증/    실험 기록(주제별 파일 8개, 번호 9.x 유지) + 목록.csv(한 줄 목록 · 재판정 일정)
 scripts/      매일 자동 실행(VBS + PowerShell)
+tests/        시험: `python -X utf8 -m unittest discover -s tests`
 data/ results/ state/ logs/   자동 생성물(.gitignore)
 ```
 

@@ -3,5 +3,4 @@
 
   model.py   피처·라벨·Walk-Forward·순위 상관 검증
   run.py     진입점 (results/etf_rank/etf_rank.json)
-  render.py  인덱스 랭킹 카드·ETF 상세 한 줄 HTML
 """
