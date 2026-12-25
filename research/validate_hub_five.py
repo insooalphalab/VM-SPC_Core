@@ -171,11 +171,11 @@ def J(z: pd.Series, sign: int, cost: float = COST) -> dict:
     return {k: r[k] for k in ("R 앞", "R 최근", "최근 CI", "R 최근1", "R 최근2", "판정", "p", "달 수")}
 
 
-def episodes(z: pd.Series, sign: int) -> dict:
+def episodes(z: pd.Series, sign: int, rg: str = "하락장") -> dict:
     """하락장 구간 — 하락장 주 사이가 28일 넘게 비면 새 구간(장세 달력으로 나눔)."""
     reg = regime()
     d = pd.Series(vd.CAL, index=vd.CAL).groupby(vd.CAL.to_period("W")).max()
-    d = pd.DatetimeIndex([t for t in d if t >= m.START and reg[t] == "하락장"])
+    d = pd.DatetimeIndex([t for t in d if t >= m.START and reg[t] == rg])
     e = pd.Series((pd.Series(d).diff().dt.days > 28).cumsum().to_numpy(), index=d)
     g = z.groupby(e.reindex(z.index).to_numpy())
     t = pd.DataFrame({"start": [str(e[e == i].index[0].date()) for i, _ in g], "mean": g.mean().round(2).to_numpy(), "n": g.size().to_numpy()})
