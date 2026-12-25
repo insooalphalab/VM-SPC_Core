@@ -195,8 +195,8 @@ def absolute(P: pd.DataFrame, on: pd.Series, z: pd.Series, H: int) -> dict:
             "오른 종목 비율": [round(float((y[f] > 0).mean()), 3) for f in (e, ~e)], "신호 중 폐지 비율": [round(float(Q.dead[f].mean()), 3) for f in (e, ~e)]}
 
 
-def arm(P: pd.DataFrame, a: str, sig: dict, old: dict, w: pd.Series, main_only: bool = False) -> dict:
-    sign, rg, H, _ = ARMS[a]
+def arm(P: pd.DataFrame, a: str, sig: dict, old: dict, w: pd.Series, main_only: bool = False, spec: tuple | None = None, hit: pd.Series | None = None) -> dict:
+    sign, rg, H, _ = spec or ARMS[a]
     base = pd.Series(True, index=P.index) if rg is None else P.reg == rg
     on = sig[a] & base
     z = gap(P, on, base, H, w)
@@ -206,7 +206,8 @@ def arm(P: pd.DataFrame, a: str, sig: dict, old: dict, w: pd.Series, main_only: 
     out["바스켓 안"] = {**J(zb, sign), "한 주 종목": size(on & P.basket, zb)}
     if main_only:
         return out
-    hit = (old["상승장 약세"] | old["9.360 −50%"] | old["9.355 하위 1/5"]) if sign < 0 else old["9.332"]
+    if hit is None:
+        hit = (old["상승장 약세"] | old["9.360 −50%"] | old["9.355 하위 1/5"]) if sign < 0 else old["9.332"]
     zn = gap(P, on & ~hit, base & ~hit, H, w)
     out["기존 규칙에 안 걸린 종목 안"] = {**J(zn, sign), "한 주 종목": size(on & ~hit, zn)}
     nw = ~old["약세(장세 무관)"] & P.trend.notna()
