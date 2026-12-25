@@ -2,6 +2,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -76,6 +77,23 @@ class Setup(unittest.TestCase):
         self.assertIsNone(rj.setup_track(b, b.index[102]))
         self.assertIsNone(rj.setup_track(b, None))
         self.assertIsNone(finders.breakout_first(b, {}))
+
+
+class StrongInDowntrend(unittest.TestCase):
+    def test_reference_only_and_silent_when_pbr_high(self):
+        """9.363 — 하락장 강한 종목은 약함 참고, PBR 5년 상위 20%면 판단을 내지 않는다. 횡보장 PBR 상단 표시는 그대로."""
+        b, tr = frame(np.linspace(200, 100, 200)), {"trend": 0.9, "ma60": 0.9}
+        def view(state, pbr):
+            with patch.dict(rj.MARKET, {"state": {"state": state, "days": 5}}), patch.object(rj, "xs_pct", return_value=tr), \
+                 patch.object(rj, "trend_components", return_value={}), patch.object(rj, "pbr_band", return_value=pbr), patch.object(rj, "absorption", return_value=None):
+                return rj.holding_view("000000", b, {})
+        head, lines, grade, d = view("하락장", 0.5)
+        self.assertEqual((d["trend_verdict"], grade), ("하락장 강한 종목", "약함"))
+        self.assertTrue(any("조금 뒤처지는 경향" in x[1] for x in lines))
+        self.assertNotIn("이익 실현", head)
+        self.assertEqual(view("하락장", None)[3]["trend_verdict"], "하락장 강한 종목")
+        self.assertEqual(view("하락장", 0.9)[3]["trend_verdict"], "판단 없음")
+        self.assertEqual(view("횡보·전환", 0.9)[3]["trend_verdict"], "되돌림 주의 · PBR 상단")
 
 
 class Names(unittest.TestCase):

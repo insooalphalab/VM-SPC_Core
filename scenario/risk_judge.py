@@ -149,7 +149,7 @@ TREND_STRONG = 0.95         # 상위 5% = (강함) — 상승장만(9.88 · 9.93
 
 # 장세별 보유 판단(9.81 · 9.85 · 9.86 · 9.88): (기준 요소, 상위 문구, 하위 문구 또는 None, 등급)
 HOLD_RULE = {"상승장": ("trend", "보유 유리", "약세", "최근경향"),
-             "하락장": ("trend", "이익 실현 고려", None, "검증됨"),
+             "하락장": ("trend", "하락장 강한 종목", None, "약함"),      # 9.363(2026-12-25 사용자 승인): "이익 실현 고려 · 검증됨"에서 낮춤, PBR 상단이면 내지 않음
              "횡보·전환": ("ma60", "되돌림 주의", None, "최근경향")}
 # 겹치지 않는 참고(약함) 요소 — 상위 20%일 때만 태그(9.87). (요소, 태그)
 HOLD_WEAK = {"상승장": [("bbw", "변동성 큼 +"), ("r5", "단기 강세 +"), ("inst20", "기관 누적 매수 −")],
@@ -231,6 +231,7 @@ def setup_track(bars: pd.DataFrame, buy_date) -> dict | None:
 
 
 _FUNDA_CACHE: dict = {}
+STRONG_DOWN_TAIL = "이후 20일 시장보다 조금 뒤처지는 경향(참고 · 약함)"   # 9.363: 상장폐지 종목 포함, 대상 평균 대비 −1.06 / −0.50%p
 PBR_TOP = 0.80              # 9.129: 횡보 · 하락장 약세 판단 종목이 PBR 5년 상위 20%면 약세 신호 약함
 
 
@@ -267,10 +268,13 @@ def holding_view(code: str, bars: pd.DataFrame, hold: dict) -> tuple[str, list, 
             verdict, grade = rule[1] + (" (강함)" if v >= TREND_STRONG and state == "상승장" else ""), rule[3]   # (강함)은 상승장만(9.93: 횡보 상위 5% 엇갈림)
         elif rule[2] and v <= 1 - TREND_TOP:
             verdict, grade = rule[2], rule[3]
-    if state in ("횡보·전환", "하락장") and verdict.startswith(("되돌림 주의", "이익 실현 고려")):
+    if verdict.startswith(("되돌림 주의", "하락장 강한 종목")):
         pb = pbr_band(code, bars)
         if pb is not None and pb >= PBR_TOP:
-            verdict += " · PBR 상단"                                 # 9.128 · 9.129: 이 경우 약세 신호가 약함(근거는 접힌 칸)
+            if state == "하락장":
+                verdict, grade = "판단 없음", ""                     # 9.363: PBR 상단은 이후 뒤처지지 않음(+0.16 / +0.60%p)
+            else:
+                verdict += " · PBR 상단"                             # 9.128 · 9.129: 이 경우 약세 신호가 약함(근거는 접힌 칸)
     label = "60일선 위치" if rule and rule[0] == "ma60" else "추세 강도"
     rank = f"{label} 상위 {max(1, round((1 - pc[rule[0]]) * 100))}%" if rule and rule[0] in pc else "추세 강도 계산 전"
     weak = [tag for k, tag in HOLD_WEAK.get(state, []) if pc.get(k, 0) >= TREND_TOP]
@@ -286,6 +290,8 @@ def holding_view(code: str, bars: pd.DataFrame, hold: dict) -> tuple[str, list, 
         head = f"보유 · {rank} → {verdict}{tail}"
         if hold.get("buy_date") is not None:
             lines.append(("info", f"매수일 {hold['buy_date']:%m/%d}에 셋업 없음 → 일반 보유로 판단"))
+    if verdict == "하락장 강한 종목":
+        lines.append(("info", f"{verdict} · {STRONG_DOWN_TAIL}"))
     ab = absorption(code, bars, min(20, int((MARKET.get("state") or {}).get("days") or 0))) if state == "하락장" else None
     if ab:                                                       # 9.269 · 9.271: 흡수 − 매도 20일 차이 검증됨(추세 강도와 무관), 단독 매수 신호는 아님
         lines.append(("ok" if ab[1] == "흡수" else "warn",
@@ -332,7 +338,9 @@ def evidence(code: str, bars: pd.DataFrame, st: dict, fl: list, active: list) ->
     tp = trend_pct(bars) if state in ("상승장", "하락장") else None
     if tp is not None and tp >= TREND_TOP:
         if state == "하락장":
-            con.append(("하락장 추세 강도 상위", "검증됨"))          # 9.81: 이후 20일 시장 대비 −1.3~−3.1%p(두 기간)
+            pb = pbr_band(code, bars)
+            if pb is None or pb < PBR_TOP:
+                con.append(("하락장 추세 강도 상위", "약함"))        # 9.363: 검증됨 → 약함, PBR 상단은 뒤처지지 않음
         else:
             pro.append(("상승장 추세 강도 상위", "최근경향"))        # 9.85: +2.4%p, 두 반쪽 모두 플러스
     tilt = stock_report_tilt(code)
